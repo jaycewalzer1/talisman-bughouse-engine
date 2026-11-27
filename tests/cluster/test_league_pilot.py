@@ -401,3 +401,39 @@ def test_think_gain_check_resolves_relative_paths():
     assert f"--checkpoint {REPO}/artifacts/it13.pt --out {REPO}/runs/think_gain_check/77/headed" in r.stdout
     assert f"--engine {REPO}/third_party/wave2-hivemind/engine/build-x/hivemind" in r.stdout
     assert "build:" not in r.stdout  # ENGINE given
+
+
+# ----------------------------------------------------------------------------------------------- FAIRY_BUILD (spec v8 7.1)
+def normalized(r):
+    """stdout and stderr with the dry job ids and the scratch folder names made constant."""
+    import re
+    fix = lambda s: re.sub(r"\.league_pilot_dry\.\w+", ".league_pilot_dry.X", re.sub(r"dry\d+", "dryN", s))
+    return fix(r.stdout), fix(r.stderr), r.returncode
+
+
+@pytest.mark.parametrize("settings", [{"DRY_RUN": 1}, {"DRY_RUN": 1, "BUILD": 1}])
+def test_fairy_build_unset_prints_what_f10cbc7_printed(pilot, tmp_path, settings):
+    """spec v8 0: with FAIRY_BUILD unset (or 0) the league launch is byte-identical to the launcher at f10cbc7."""
+    old = tmp_path / "launch_league_pilot_f10cbc7.sh"
+    old.write_text(subprocess.run(["git", "-C", REPO, "show", "f10cbc7:cluster/launch_league_pilot.sh"],
+                                  capture_output=True, text=True, check=True).stdout)
+    pilot.engine("--durative-tree")  # BUILD=1 then prints "build for:" lines too
+    env = {**pilot.env, **{k: str(v) for k, v in settings.items()}}
+    want = normalized(subprocess.run(["bash", str(old)], env=env, capture_output=True, text=True, cwd=REPO))
+    for extra in ({}, {"FAIRY_BUILD": "0"}):
+        got = normalized(pilot.launch(**settings, **extra))
+        assert got == want
+    assert "build_fairy" not in want[0] + want[1]
+
+
+def test_fairy_build_appends_the_fairy_build_to_the_build_job(pilot):
+    pilot.engine("--durative-tree")
+    r = pilot.launch(DRY_RUN=1, BUILD=1, FAIRY_BUILD=1)
+    assert r.returncode == 0, r.stderr
+    (line,) = [l for l in r.stderr.splitlines() if "-J lb_league1" in l]
+    assert line.endswith("bash cluster/build_sp1.sh' && bash cluster/build_fairy.sh")
+    # without BUILD=1 the printed hand-build line carries it too, and nothing is submitted
+    r = pilot.launch(DRY_RUN=1, FAIRY_BUILD=1)
+    assert r.returncode == 1 and "&& bash cluster/build_fairy.sh" in r.stderr
+    r = pilot.launch(DRY_RUN=1, FAIRY_BUILD=2)
+    assert r.returncode == 1 and "FAIRY_BUILD is 0 or 1" in r.stderr

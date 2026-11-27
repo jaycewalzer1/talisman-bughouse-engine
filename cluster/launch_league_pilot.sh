@@ -28,6 +28,8 @@
 #            cluster/gate2_match.sh with the GATE2_* settings (spec v7 3.3 defaults), so iteration 1 waits only for
 #            the candidate's arms. A GATE2_* setting off its default is also passed to rl-loop (--gate2-*), so both
 #            sides use the same settings. A failure here is a warning: rl-loop's gate2 stage submits it itself.
+# FAIRY_BUILD=1 (spec v8 7.1, cluster/launch_exploit_pilot.sh sets it with BUILD=1): the build job also runs
+#            cluster/build_fairy.sh (Fairy-Stockfish for the exploiter arms). Unset or 0: as before.
 # Cost: about 41 GPU-hours for iteration 1 and 30 for iteration 2 (spec v7 7.1); the watchdog stops the run at
 # GPU_HOURS (100). Status: python3 cluster/league_pilot_status.py runs/full/<RUN>.
 # Local checks (tests/cluster/test_league_pilot.py) only: PILOT_REF (pin file), PILOT_W2, PILOT_SP_ENGINE,
@@ -40,7 +42,8 @@ BUILD="${BUILD:-0}"
 PACE="${PACE:-1}"; LEAGUE="${LEAGUE:-1}"; THINK="${THINK:-1}"; GATE2="${GATE2:-1}"
 EXTRA="${EXTRA:-}"
 RESUME="${RESUME:-0}"
-for v in DRY_RUN BUILD PACE LEAGUE THINK GATE2 RESUME; do
+FAIRY_BUILD="${FAIRY_BUILD:-0}"   # spec v8 7.1: 1 also builds Fairy-Stockfish in the build job (cluster/build_fairy.sh)
+for v in DRY_RUN BUILD PACE LEAGUE THINK GATE2 RESUME FAIRY_BUILD; do
   case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac
 done
 RUNS_DIR="${FULL_RUNS:-runs/full}"   # FULL_RUNS only for dry runs (as launch_full_run.sh)
@@ -148,6 +151,7 @@ check() {  # prints one line per thing the switches on need and the checkout lac
 }
 missing=$(check)
 build_wrap="cd $PWD && CMAKE_BUILD_PARALLEL_LEVEL=2 bash cluster/build.sh && bash -c '. cluster/env.sh && bash cluster/build_sp1.sh'"
+[ "$FAIRY_BUILD" = 1 ] && build_wrap="$build_wrap && bash cluster/build_fairy.sh"
 if [ -n "$missing" ] && [ "$BUILD" != 1 ]; then
   echo "not ready for the switches on:" >&2
   sed 's/^/  /' <<<"$missing" >&2
@@ -226,7 +230,7 @@ EOF
   fi
 fi
 rc=0
-env -u CONFIG -u BALANCE -u PACE -u LEAGUE -u THINK -u GATE2 -u BUILD -u EXTRA \
+env -u CONFIG -u BALANCE -u PACE -u LEAGUE -u THINK -u GATE2 -u BUILD -u EXTRA -u FAIRY_BUILD \
   PATH="${shim:+$shim:}$PATH" RUN="$RUN" WAVE2_EXTRA="$flags" WIDE="$WIDE" ITERS="$ITERS" \
   GAMES_PER_ITER="$GAMES_PER_ITER" WORKERS="$WORKERS" SEGMENT_GAMES="$SEGMENT_GAMES" GPU_HOURS="$GPU_HOURS" \
   CHAIN="$CHAIN" RESUME="$RESUME" NO_PULL=1 DRY_RUN="$DRY_RUN" bash "$LAUNCH" || rc=$?
