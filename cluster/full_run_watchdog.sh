@@ -8,6 +8,9 @@
 #   gate     the last finished iteration scores under 0.40 against it13 (results.tsv vs_it13) -> cancel the chain
 #   pilot    the league pilot's engine build lb_<RUN> or think check tg_<RUN> FAILED, ran out of memory or timed out
 #            (the chain waits on them and would stay pending forever)                    -> cancel the chain
+#   shared   a job listed by id in RUN_ROOT/pilot_jobs.tsv (build, think_check rows; e.g. an exploit run's chain waits
+#            on the league run's build, cluster/launch_exploit_pilot.sh) FAILED, ran out of memory or timed out
+#            -> cancel the chain (checked with sacct -j; nothing without the file)
 #   workers  3 or more self-play workers (sp_<RUN>, launch_full_run.sh WORKERS=K) FAILED or ran out of memory -> cancel
 #   cap      with GPU_HOURS set, the GPU-hours of full_<RUN>, sp_<RUN>, mon_<RUN>_* and am_<RUN>_* jobs since the run
 #            began reach it -> stop: STOP_WORKERS (no new workers, monitor or anchor jobs), rl-loop.stop (the main job
@@ -169,6 +172,15 @@ while :; do
     pbad=$(sacct -n -X -u "$USER" -S "$SINCE" --name "lb_$RUN,tg_$RUN" -o JobID,JobName,State \
              | grep -E 'FAILED|OUT_OF_ME|TIMEOUT' | head -1)
     if [ -n "$pbad" ]; then cancel "the pilot's build or think check failed: $pbad"; break; fi
+    # Jobs listed by id in RUN_ROOT/pilot_jobs.tsv (build, think_check rows; spec v8 7.4): an exploit run's chain waits
+    # on the league run's build (lb_<LEAGUE_RUN>, another name). Only ids in the file are queried, so a run without it
+    # finds nothing here.
+    xids=$(awk -F'\t' '($1 == "build" || $1 == "think_check") && $2 ~ /^[0-9]+$/ { print $2 }' "$ROOT/pilot_jobs.tsv" \
+             2>/dev/null | sort -u | paste -sd, - || true)
+    if [ -n "$xids" ]; then
+      xbad=$(sacct -n -X -S "$SINCE" -j "$xids" -o JobID,JobName,State | grep -E 'FAILED|OUT_OF_ME|TIMEOUT' | head -1)
+      if [ -n "$xbad" ]; then cancel "a job this run waits on (pilot_jobs.tsv) failed: $xbad"; break; fi
+    fi
     wbad=$(sacct -n -X -u "$USER" -S "$SINCE" --name "sp_$RUN" -o JobID,State | grep -cE 'FAILED|OUT_OF_ME' || true)
     if [ "$wbad" -ge 3 ]; then cancel "$wbad self-play workers failed"; break; fi
     tsv="$ROOT/results.tsv"
