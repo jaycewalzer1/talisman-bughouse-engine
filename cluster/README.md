@@ -447,3 +447,50 @@ as before.
 only) from `pace` into `runs/study/tune/chk1`, writes and prints `status.txt` (`tune_status.py`; no `round.json`
 needed) and rebuilds `runs/study/study.json` (`tools/study_games.py`). `SRC=<dir>` copies a local folder instead,
 `REMOTE=<host>` another ssh alias, `DRY_RUN=1` prints the rsync.
+
+## Exploiter arms
+
+Spec `docs/custom_engine_spec_v8_exploiters.md`. Goal: win (nearly) every game at **equal pace**. Two exploiter arms
+next to the league: one trained only against frozen it13 (target: `upstream-it13`, the gate's `equal` arm, both
+clock_k 110), one only against Fairy-Stockfish bughouse (target: the gate's `fairy` arm, equal maximum think time per
+move, `docs/fairy_equal_pace.md`). An exploiter's honest headline is "beats <target> at equal pace", not general
+strength. One arm = one RUN: its own chain, watchdog and GPU-hour cap.
+
+```bash
+DRY_RUN=1 BUILD=1 bash cluster/launch_exploit_pilot.sh   # prints the three-arm launch, writes nothing
+BUILD=1 bash cluster/launch_exploit_pilot.sh             # the pilot (after the pin bump with X1/X2)
+python3 cluster/pilot_status.py                          # the two scores per arm and iteration; --json
+.venv/bin/python cluster/gpu_budget.py --split it13=1200,fairy=300,reserve=30   # the scale-up split
+bash cluster/launch_exploit_scale.sh                     # prints the scale-up; CONFIRM=1 launches it
+```
+
+**Pilot** (`launch_exploit_pilot.sh`, caps 155 GPU-h, expected about 147): `league1` through the unchanged
+`launch_league_pilot.sh` (cap `LEAGUE_HOURS` 75; with `BUILD=1` and the Fairy arm on, `FAIRY_BUILD=1` makes the build
+job `lb_league1` also run `cluster/build_fairy.sh`); `xit13a` (`--exploit it13`, 2 x 4,000 games, gate 400 games /
+150 pairs, cap 38); `xfairya` (`--exploit fairy`, 2 x 200 games, gate 200 games in 2 parts / 75 pairs, cap 42).
+`ARMS="league it13 fairy"` picks arms. The exploit chains wait (`afterok`) on the league's build through the same
+sbatch shim as the league launcher; the build id is written into each exploit run's `pilot_jobs.tsv`, and the
+watchdog cancels a run whose listed build or think check failed (`sacct -j`; runs without the file: unchanged).
+Without `BUILD=1` the launcher needs rl-loop `--exploit`, `cluster/fairy_segment.sh`, `cluster/build_fairy.sh` and the
+Fairy binary, else it prints the build line. Per exploit run it writes `gate2/wave2.json` and pre-submits the
+incumbent's target arm: Fairy `GATE2_ARMS=fairy` after the build; it13's equal arm is the league run's (same network,
+same settings), so it is submitted with `GATE2_REUSE_ROOT=runs/full/league1` only once the league run has it done
+(`XIT13_PRESUBMIT=1` forces it), else rl-loop's gate2 stage reuses it at iteration 1 (the chain's jobs carry
+`GATE2_REUSE_ROOT`). `BUILD=1` without the league arm needs `BUILD_ID=<the lb_ job>`.
+
+**Status** (`pilot_status.py [--json] [RUN ...]`, default league1 xit13a xfairya): per arm and iteration the two scores
+with 95% ranges (league: equal, free; it13: target vs upstream-it13, floor = 100 ms match vs it13 >= 0.40; Fairy:
+target vs Fairy, floor = the candidate's equal arm >= 0.40), the incumbent's target score, d/SE, decision and reason,
+`beats_target` (lower bound > 0.5), `pace_unfair` (our wall/charged outside [0.9, 1.1]), the self-play learner score
+vs the target, GPU-hours vs cap per arm and in total, GPU-hours per finished iteration, and the Fairy stop rule (the
+it13 baseline's lower bound vs Fairy >= 0.97). `league_pilot_status.py RUN_ROOT` shows the detail of one run.
+
+**Scale-up** (`launch_exploit_scale.sh`): `gpu_budget.py --split` on the spendable GPU-hours (6,756 at $0.1315/GPU-h
+on 2026-11-27) gives it13 1,200, Fairy 300 (0 with the stop rule: `--fairy-stop`), reserve 30 (never assigned), the
+rest to league self-play, with the iterations each buys at the pilot's measured per-iteration costs
+(`--costs-from` the status JSON; estimates it13 17, Fairy 19, league 30 until then). Each pilot RUN continues
+(`RESUME=1`, ITERS = finished + bought, WORKERS raised, the scale cap counted from the scale-up): a run with pending
+jobs through `launch_full_run.sh REPLACE_PENDING=1 NEW_WATCHDOG=1`; a finished run gets its `launch_settings.txt`
+rewritten (old line to `launch_settings.history`; only iters, workers, segment size, per job, cap and engine change)
+and the pilot's cap stop files moved aside. `NEW=1` starts fresh RUNs (xit13b, xfairyb, league2) through the pilot
+launcher instead. An arm whose pilot has no finished gate is refused (and nothing is launched).
