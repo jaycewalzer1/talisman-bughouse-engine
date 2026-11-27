@@ -15,10 +15,23 @@ The plan keeps --reserve GPU-hours back (the final 200-game round robin of three
 run, and prints the launch line (cluster/launch_full_run.sh with WORKERS and GPU_HOURS), with the iterations that cap
 buys at the measured self-play rate R (games per GPU-hour, cluster/wave2_selfplay_bench.py) plus about 3 GPU-hours per
 iteration for validation, training and the gate.
+
+Exploiter split (docs/custom_engine_spec_v8_exploiters.md 7.3; default off, the output above is unchanged without it):
+
+    .venv/bin/python cluster/gpu_budget.py --split it13=1200,fairy=300,reserve=30 [--costs it13=17,fairy=19,league=30]
+        [--fairy-stop] [--costs-from pilot.json] [--spendable N] [--json]
+
+prints, from the spendable GPU-hours (the account's available dollars over the rate, as above, before any reserve;
+--spendable N gives them instead, e.g. off-cluster), each exploiter arm's cap, the rest for self-play/league
+(spendable - it13 - fairy - reserve), the iterations each cap buys at the per-iteration costs (GPU-h per iteration;
+defaults = the spec's section 8 estimates; --costs-from takes the measured ones from `cluster/pilot_status.py --json`),
+and the launch lines. --fairy-stop (the it13 baseline's lower 95% bound vs Fairy >= 0.97: the Fairy arm stops) moves
+Fairy's hours to the rest. The reserve is never assigned to an arm.
 """
 
 import argparse
 import csv
+import json
 import datetime as dt
 import math
 import os
@@ -90,7 +103,22 @@ def main():
     ap.add_argument("--workers", type=int, default=7, help="self-play workers in the plan")
     ap.add_argument("--run", default="par1", help="run name in the printed launch line")
     ap.add_argument("--config", default="hybrid")
+    ap.add_argument("--split", help="exploiter split, e.g. it13=1200,fairy=300,reserve=30 (spec v8 7.3)")
+    ap.add_argument("--costs", default=None, help="GPU-h per iteration per arm (--split; default "
+                    "it13=17,fairy=19,league=30)")
+    ap.add_argument("--costs-from", default=None, help="cluster/pilot_status.py --json output: measured costs")
+    ap.add_argument("--fairy-stop", action="store_true", help="the Fairy arm stops: its hours go to the rest")
+    ap.add_argument("--spendable", type=float, default=None, help="GPU-hours to split instead of the measured ones")
+    ap.add_argument("--json", action="store_true", help="--split: print the split as JSON")
     args = ap.parse_args()
+    if args.split is None:
+        for opt in ("costs", "costs_from", "spendable"):
+            if getattr(args, opt) is not None:
+                ap.error(f"--{opt.replace('_', '-')} needs --split")
+        if args.fairy_stop or args.json:
+            ap.error("--fairy-stop and --json need --split")
+    else:
+        return split_main(args, ap)
 
     bal, reserved, available = balance()
     used = gpu_minutes()
@@ -120,6 +148,112 @@ def main():
     print(f"launch on PACE:\n  RUN={args.run} CONFIG={args.config} WIDE=0 WORKERS={args.workers} "
           f"GAMES_PER_ITER={args.games} ITERS={iters} CHAIN={math.ceil(iters / 2) + 1} GPU_HOURS={cap} "
           f"bash cluster/launch_full_run.sh")
+
+
+DEFAULT_COSTS = {"it13": 17.0, "fairy": 19.0, "league": 30.0}
+SPLIT_ARMS = ("it13", "fairy")
+
+
+def parse_pairs(text: str, what: str) -> dict:
+    out = {}
+    for item in filter(None, (t.strip() for t in text.split(","))):
+        key, sep, value = item.partition("=")
+        try:
+            if not sep:
+                raise ValueError
+            out[key.strip()] = float(value)
+        except ValueError:
+            raise SystemExit(f"{what}: '{item}' is not name=number")
+        if out[key.strip()] < 0:
+            raise SystemExit(f"{what}: {key} is negative")
+    return out
+
+
+def measured_costs(path: str) -> dict:
+    """GPU-h per finished iteration per arm from cluster/pilot_status.py --json (arms with a measured value only)."""
+    with open(path) as f:
+        data = json.load(f)
+    out = {}
+    for arm in data.get("arms", []):
+        cost = arm.get("per_iteration_gpu_hours")
+        if arm.get("arm") in DEFAULT_COSTS and cost:
+            out[arm["arm"]] = float(cost)
+    return out
+
+
+def split(spendable: float, caps: dict, reserve: float, costs: dict, fairy_stop: bool) -> dict:
+    """The split of spec v8 7.3: arm caps, the rest for self-play/league, iterations bought. Pure (tested)."""
+    caps = {a: float(caps.get(a, 0.0)) for a in SPLIT_ARMS}
+    moved = 0.0
+    if fairy_stop:
+        moved, caps["fairy"] = caps["fairy"], 0.0
+    rest = spendable - sum(caps.values()) - reserve
+    if rest < 0:
+        raise SystemExit(f"the split needs {sum(caps.values()) + reserve:.0f} GPU-hours; only {spendable:.0f} spendable")
+    arms = {}
+    for arm, cap in (*caps.items(), ("league", rest)):
+        cost = costs[arm]
+        arms[arm] = {"cap": math.floor(cap), "cost_per_iteration": cost,
+                     "iterations": int(cap // cost) if cost > 0 else 0}
+    return {"spendable": round(spendable, 1), "reserve": reserve, "fairy_stop": fairy_stop,
+            "fairy_moved_to_league": moved, "arms": arms,
+            "assigned": sum(a["cap"] for a in arms.values())}
+
+
+def split_main(args, ap) -> None:
+    parts = parse_pairs(args.split, "--split")
+    unknown = set(parts) - {"it13", "fairy", "reserve"}
+    if unknown:
+        ap.error(f"--split: unknown names {sorted(unknown)} (it13, fairy, reserve)")
+    reserve = parts.pop("reserve", 30.0)
+    costs = dict(DEFAULT_COSTS)
+    source = "spec v8 section 8 estimates"
+    if args.costs_from:
+        measured = measured_costs(args.costs_from)
+        costs.update(measured)
+        if measured:
+            source = f"measured in {args.costs_from} for {', '.join(sorted(measured))}, else estimates"
+    if args.costs:
+        given = parse_pairs(args.costs, "--costs")
+        bad = set(given) - set(DEFAULT_COSTS)
+        if bad:
+            ap.error(f"--costs: unknown arms {sorted(bad)} (it13, fairy, league)")
+        costs.update(given)
+        source = "--costs" + (f" and {source}" if args.costs_from else "")
+    if args.spendable is not None:
+        spendable, how = args.spendable, "given (--spendable)"
+    else:
+        bal, reserved, available = balance()
+        used = gpu_minutes()
+        rows = snapshots(SNAPSHOTS, {"time": dt.datetime.now().isoformat(timespec="seconds"), "balance": bal,
+                                     "reserved": reserved, "available": available, "gpu_minutes": used})
+        m = measured_rate(rows)
+        rate, how = (m[0], f"at the measured ${m[0]:.4f}/GPU-h") if m else (
+            args.rate, f"at the ASSUMED ${args.rate:.4f}/GPU-h (--rate) until {SNAPSHOTS} spans 20+ GPU-h")
+        spendable = available / rate
+        how = f"${available:.2f} available {how}"
+    out = split(spendable, parts, reserve, costs, args.fairy_stop)
+    out["how"] = how
+    out["costs_source"] = source
+    a = out["arms"]
+    lines = [
+        f"CONFIRM=1 XIT13_SCALE_HOURS={a['it13']['cap']} XFAIRY_SCALE_HOURS={a['fairy']['cap']} "
+        f"LEAGUE_SCALE_HOURS={a['league']['cap']}{' FAIRY_STOP=1' if args.fairy_stop else ''} "
+        f"bash cluster/launch_exploit_scale.sh"]
+    out["launch"] = lines
+    if args.json:
+        print(json.dumps(out, indent=1))
+        return
+    print(f"spendable: {spendable:.0f} GPU-hours ({how})")
+    print(f"reserve: {reserve:.0f} (final match; never assigned)")
+    print(f"costs per iteration ({source}): " + ", ".join(f"{k} {v:g}" for k, v in costs.items()))
+    for arm, label in (("it13", "exploit-it13"), ("fairy", "exploit-Fairy"), ("league", "self-play/league (rest)")):
+        x = a[arm]
+        print(f"  {label:<24} cap {x['cap']:>6} GPU-h -> {x['iterations']} iterations at {x['cost_per_iteration']:g}")
+    if args.fairy_stop:
+        print(f"  Fairy stop rule: its {out['fairy_moved_to_league']:.0f} GPU-h moved to self-play/league")
+    print(f"assigned: {out['assigned']} of {spendable:.0f} (reserve {reserve:.0f} kept)")
+    print("launch on PACE (prints only without CONFIRM=1):\n  " + "\n  ".join(lines))
 
 
 if __name__ == "__main__":
