@@ -242,7 +242,20 @@ def provisional_decision(cand: str, inc: str) -> dict | None:
         return None
 
 
-def provisional_exploit(cand: str, inc: str, target: str, floor_match: str | None) -> dict | None:
+def gate_flags(st: dict) -> list[str]:
+    """--min-pairs / --floor for hivemind.exploit decide from the run's rl-loop flags (--gate2-min-pairs,
+    --exploit-floor), so a provisional decision uses the run's own settings (Fairy arm: 75 pairs)."""
+    extra = (st.get("wave2_extra") or "").split()
+    out = []
+    for flag, opt in (("--gate2-min-pairs", "--min-pairs"), ("--exploit-floor", "--floor"),
+                      ("--exploit-min-gain", "--min-gain")):
+        if flag in extra and extra.index(flag) + 1 < len(extra):
+            out += [opt, extra[extra.index(flag) + 1]]
+    return out
+
+
+def provisional_exploit(cand: str, inc: str, target: str, floor_match: str | None,
+                        flags: list | None = None) -> dict | None:
     """hivemind.exploit decide (spec v8 5.4) on the two net dirs, or None when it cannot run (not landed yet)."""
     py = os.path.join(W2, ".venv", "bin", "python")
     if not os.path.exists(py):
@@ -254,6 +267,7 @@ def provisional_exploit(cand: str, inc: str, target: str, floor_match: str | Non
         cmd += ["--floor-match", floor_match]
     else:
         cmd += ["--floor-arm", "equal"]
+    cmd += flags or []
     try:
         r = subprocess.run(cmd, cwd=W2, capture_output=True, text=True, timeout=60)
         return json.loads(r.stdout) if r.returncode == 0 else None
@@ -261,7 +275,8 @@ def provisional_exploit(cand: str, inc: str, target: str, floor_match: str | Non
         return None
 
 
-def iteration(root: str, it_dir: str, decide: bool = True, exploit: str | None = None) -> dict:
+def iteration(root: str, it_dir: str, decide: bool = True, exploit: str | None = None,
+              flags: list | None = None) -> dict:
     stages = os.path.join(it_dir, "stages")
     n = int(re.sub(r"\D", "", os.path.basename(it_dir)) or 0)
     present = sorted(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(stages, "*.done")))
@@ -303,7 +318,7 @@ def iteration(root: str, it_dir: str, decide: bool = True, exploit: str | None =
             cd, idir = (os.path.join(root, "gate2", "nets", s) for s in (cand16, inc16))
             arm = EXPLOIT_TARGET_ARM.get(exploit, "equal")
             if os.path.exists(os.path.join(cd, arm, "pairs.tsv")) and os.path.exists(os.path.join(idir, arm, "pairs.tsv")):
-                d = provisional_exploit(cd, idir, exploit, floor_path if fl is not None else None)
+                d = provisional_exploit(cd, idir, exploit, floor_path if fl is not None else None, flags)
                 if d:
                     out["gate2"]["decision"] = {"final": False, "promoted": d.get("promoted"),
                                                 "reason": d.get("reason"), "arms": d.get("arms")}
@@ -404,7 +419,7 @@ def status(root: str, decide: bool = True) -> dict:
     exploit = exploit_target(st)
     out = {"run": run, "root": root, "exists": os.path.isdir(root), "settings": st, "pilot_jobs": jobs,
            "stopped": os.path.exists(os.path.join(root, "STOP_WORKERS")),
-           "iterations": [iteration(root, d, decide, exploit) for d in its if os.path.isdir(d)], "gpu_hours": gh}
+           "iterations": [iteration(root, d, decide, exploit, gate_flags(st)) for d in its if os.path.isdir(d)], "gpu_hours": gh}
     if exploit:
         out["exploit_target"] = exploit
     return out

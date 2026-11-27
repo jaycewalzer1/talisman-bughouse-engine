@@ -227,3 +227,37 @@ def test_cap_since_follows_a_scale_up_watchdog(tmp_path):
     assert lps.cap_since(str(root), "1200") == "2026-12-02T09:00:00"
     assert lps.cap_since(str(root), "38") == "2026-11-28T10:00:00"
     assert lps.cap_since(str(root)) == "2026-11-28T10:00:00"  # as before: the first line
+
+
+W2 = os.path.join(REPO, "third_party", "wave2-hivemind")
+W2PY = os.path.join(W2, ".venv", "bin", "python")
+
+
+def has_exploit_cli():
+    if not os.path.exists(W2PY):
+        return False
+    r = subprocess.run([W2PY, "-c", "import hivemind.exploit"], cwd=W2, capture_output=True)
+    return r.returncode == 0
+
+
+def pairs(path, scores):
+    write(path, "part\tpair_index\topening_id\tcontender_team\tscore_pair\tgame_ids\n" +
+          "".join(f"{1 + i % 2}\t{i}\to{i}\t0\t{s}\tg{i}\n" for i, s in enumerate(scores)))
+
+
+@pytest.mark.skipif(not has_exploit_cli(), reason="hivemind.exploit (spec v8 X1) not in the wave2-hivemind checkout")
+def test_provisional_fairy_decision_from_hivemind_exploit(tmp_path):
+    """No gate2.done yet: the status asks `python -m hivemind.exploit decide` with the run's own --gate2-min-pairs (75),
+    so 80 shared pairs are complete; the floor is the candidate's equal arm."""
+    root = fairy_run(tmp_path)
+    nets = root / "gate2" / "nets"
+    write(root / "launch_settings.txt", "config custom  wave2_extra --hybrid --exploit fairy --gate2 --gate2-parts 2 "
+                                        "--gate2-min-pairs 75  iters 2  engine abc  gpu_hours 42")
+    pairs(nets / CAND / "fairy" / "pairs.tsv", [1.0] * 70 + [0.5] * 10)
+    pairs(nets / IT13[:16] / "fairy" / "pairs.tsv", [1.0] * 60 + [0.5] * 20)
+    pairs(nets / CAND / "equal" / "pairs.tsv", [0.5] * 80)
+    p = json.loads(run(["--json", str(root)]).stdout)
+    (r,) = p["arms"][0]["rows"]
+    assert r["decision"]["final"] is False and r["decision"]["promoted"] is True, r["decision"]
+    assert r["decision"]["reason"].startswith("promoted: target fairy d +0.062")
+    assert r["score2"]["score"] == 0.5 and r["score2"]["pass"] is True and r["d"] == pytest.approx(0.0625)
