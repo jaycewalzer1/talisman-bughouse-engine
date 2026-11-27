@@ -97,7 +97,8 @@ def fairy_run(base, baseline=(0.9, 0.06)):
     write(nets / CAND / "fairy" / "summary.json", summary(0.93, 100, 0.04, wall_over_charged={"contender": 1.01}))
     write(nets / CAND / "equal" / "summary.json", summary(0.47, 100))
     s, lo = baseline
-    write(nets / IT13[:16] / "fairy" / "summary.json", summary(s, 100, lo))
+    write(nets / IT13[:16] / "fairy" / "summary.json", summary(s, 100, lo, fairy_nps_mean=1234567, pace_unfair=True,
+                                                                 wall_over_charged={"learner": 1.0, "fairy": 0.9}))
     for p in (nets / CAND / "fairy" / "pairs.tsv", nets / IT13[:16] / "fairy" / "pairs.tsv"):
         write(p, "part\tpair_index\n")
     return root
@@ -210,6 +211,10 @@ def test_league_status_learns_exploit_runs(tmp_path):
     assert "external exploit: 2 segments, 6600.000 s wall" in text and "PACE UNFAIR" in text
     assert "learner 1.135" in text  # game-weighted (1.02 + 1.25) / 2
     assert "fairy 0.930 [0.890, 0.970]" in text and "free running" not in text
+    f = json.loads(subprocess.run([sys.executable, LEAGUE_STATUS, str(tmp_path / "xfairya"), "--json", "--no-decide"],
+                                  capture_output=True, text=True, env=env, check=True).stdout)
+    inc = f["iterations"][0]["gate2"]["incumbent"]["arms"]["fairy"]
+    assert inc["fairy_nps"] == 1234567 and inc["pace_unfair"] is True  # gate2_match.sh's keys
 
 
 def test_cap_since_follows_a_scale_up_watchdog(tmp_path):

@@ -221,9 +221,11 @@ def net_status(root: str, sha16: str | None, exploit: bool = False) -> dict | No
             out["arms"][arm] = {"merged": True, **{k: s.get(k) for k in (
                 "games", "pairs", "score", "score_ci", "elo", "turns_ahead", "think_head_missing", "gave_up")}}
             if exploit:
-                out["arms"][arm].update({k: s.get(k) for k in ("wall_over_charged", "fairy_nps", "reused_from")})
+                out["arms"][arm].update({k: s.get(k) for k in ("wall_over_charged", "reused_from", "fairy_cpu_s")})
+                out["arms"][arm]["fairy_nps"] = first(s, "fairy_nps_mean", "fairy_nps")
                 out["arms"][arm]["done"] = os.path.exists(os.path.join(d, arm, "done"))
-                out["arms"][arm]["pace_unfair"] = pace_unfair(s.get("wall_over_charged"))
+                # gate2_match.sh's own flag (spec v8 6.4), else from our side's wall over charged
+                out["arms"][arm]["pace_unfair"] = bool(s.get("pace_unfair")) or pace_unfair(s.get("wall_over_charged"))
     return out
 
 
