@@ -292,7 +292,11 @@ class UpstreamHivemindProcess(HivemindProcess):
         env = dict(os.environ)
         if self.coreml is not None:
             env["HIVEMIND_COREML"] = self.coreml
-        self._proc = subprocess.Popen([self.binary, "--model", self.model], stdin=subprocess.PIPE,
+        from arena.players.fairy import pinned_command, reserved_rest_cpus
+
+        # Spec v8 3.2: in a Fairy job (FAIRY_RESERVED_THREADS set) our engine keeps off the Fairy team's cores.
+        cmd = pinned_command([self.binary, "--model", self.model], reserved_rest_cpus())
+        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
                                       cwd=self.cwd, env=env)
         threading.Thread(target=self._reader, daemon=True).start()
@@ -311,6 +315,9 @@ class UpstreamHivemindProcess(HivemindProcess):
         if missing:  # a pre-2d binary would ignore them: the row would be nodur under another name (spec v6)
             self.close()
             raise RuntimeError(f"{self.binary} does not advertise {missing}: build the wave 2d (hybrid) engine")
+        if "RecordSearches" in self.extra_options and "RecordSearches" not in advertised:
+            self.close()  # a pre-v8 binary would ignore it and record nothing
+            raise RuntimeError(f"{self.binary} does not advertise RecordSearches: build the spec v8 engine")
         self._opts = {}
         for k, v in {"Ponder": "false", "BackgroundSearch": "false", "TimeModel": "clock",
                      **self.extra_options}.items():
@@ -348,6 +355,16 @@ class UpstreamHivemindProcess(HivemindProcess):
             self._send("stop")  # end the permanent brain
             self._sync()
         return self._parse(lines, best, wall_ms)
+
+    def record(self, command: str) -> list[str]:
+        """Spec v8 6.1: one ``record ...`` command (RecordSearches on); returns its ``info string record`` lines."""
+        with self._lock:
+            self.start()
+            lines: list[str] = []
+            self._send(f"record {command}")
+            self._send("isready")  # the engine answers record commands in order: readyok marks the end
+            self._wait_for(lambda l: l == "readyok", collect=lines)
+        return [l for l in lines if l.startswith("info string record")]
 
     def raw_policy(self, fen_a: str, fen_b: str, *, team: str, lead: int, team_move_ms: int, opp_move_ms: int,
                    root_move_ms: int = 0, options: dict | None = None) -> RawPolicy:
@@ -508,6 +525,9 @@ class UpstreamTeamController:
         self._cache: tuple[tuple[str, str], SearchResult, int, int] | None = None
         self._seats: dict[str, "UpstreamSeat"] = {}
         self._capped = False  # budget() clamped to max_nodes during the current decision
+        # Spec v8 3.2: the wall time of each decision's search(es) next to what the arena clock was charged.
+        self.wall_ms_total = 0
+        self.charged_ms_total = 0
 
     def budget(self, clock_ms: int) -> int:
         if self.clock_k is None:
@@ -561,6 +581,8 @@ class UpstreamTeamController:
             self.nodes_searched += searched
             charged = searched if self.charge == "searched" else requested
             own = int(round(charged * self.ms_per_node))
+            self.wall_ms_total += int(res.wall_ms or 0)
+            self.charged_ms_total += own
             queued = max(0, self._busy_until - obs.now_ms) if self.serial else 0
             think, nodes = queued + own, charged
             self._busy_until = obs.now_ms + think
@@ -605,7 +627,15 @@ class UpstreamSeat:
     def close(self) -> None:
         if not self._closed:
             self._closed = True
-            self.controller.process.release()
+            c = self.controller
+            if not getattr(c, "_pace_reported", True) and c.searches:
+                from arena.players.fairy import append_telemetry
+
+                c._pace_reported = True  # once per controller (game), not once per seat
+                append_telemetry({"kind": c.kind, "team": c.team, "searches": c.searches,
+                                  "wall_ms_total": c.wall_ms_total, "charged_ms_total": c.charged_ms_total,
+                                  "ms_per_node": c.ms_per_node})
+            c.process.release()
 
 
 CONTROLLER_KW = ("clock_k", "min_nodes", "max_nodes", "serial", "sit_ms", "charge", "ema_alpha")
@@ -1003,8 +1033,21 @@ class Wave2TeamController(UpstreamTeamController):
     def __init__(self, team: str, process: UpstreamHivemindProcess, nodes: int = 400,
                  ms_per_node: float = WAVE2_MS_PER_NODE, *, pass_cap_k: int = 8, root_min_ms: int = 0,
                  root_lag_ms: int = 0, new_game_at_start: bool = False, opp_sit_pace: str = "own_k",
-                 opp_clock_k: float | None = None, think_head: bool = False, **kw) -> None:
+                 opp_clock_k: float | None = None, think_head: bool = False, record: bool = False,
+                 **kw) -> None:
         super().__init__(team, process, nodes, ms_per_node, **kw)
+        # Spec v8 6.2: keep the HDST record of each main search the decision is made from (RecordSearches).
+        if not isinstance(record, bool):
+            raise ValueError(f"record must be true or false, got {record!r}")
+        if record and think_head:
+            raise ValueError("record is refused with think_head (exploiter data is played at equal pace)")
+        self.record = record
+        self.records_kept = 0
+        self.records_dropped = 0
+        self.record_errors = 0
+        self._record_key: tuple[str, str] | None = None
+        # Pace telemetry (ARENA_PACE_TELEMETRY): written once, when the first seat closes.
+        self._pace_reported = False
         self.pass_cap_k = int(pass_cap_k)
         if root_min_ms < 0 or root_lag_ms < 0:
             raise ValueError(f"root_min_ms and root_lag_ms must be >= 0, got {root_min_ms}, {root_lag_ms}")
@@ -1108,7 +1151,10 @@ class Wave2TeamController(UpstreamTeamController):
         """Spec v7 4.2: with ``think_head``, a quick look reads ``think_gain`` and scales the main budget."""
         tp = self._think_policy
         if tp is None:
-            return super()._search(seat, obs, budget, opts)
+            out = super()._search(seat, obs, budget, opts)
+            if self.record:
+                self._record_search(obs, out[0])
+            return out
         look = self.process.search_clock(obs.fens["A"], obs.fens["B"], team=self.team, nodes=tp.QUICK_LOOK_NODES,
                                          **opts)
         self.think_looks += 1
@@ -1128,6 +1174,43 @@ class Wave2TeamController(UpstreamTeamController):
         looked = look.nodes if look.nodes > 0 else tp.QUICK_LOOK_NODES
         return res, tp.QUICK_LOOK_NODES + main, looked + (res.nodes if res.nodes > 0 else main)
 
+    def _record_search(self, obs: Observation, res: SearchResult) -> None:
+        """Spec v8 6.2: keep this main search's record, numbered by the game's ply, unless it re-looks at the
+        position of the last kept one (a sitting seat searching again) or found no root; else drop it."""
+        key = (obs.fens["A"], obs.fens["B"])
+        if res.no_root or key == self._record_key:
+            self.process.record("drop")
+            self.records_dropped += 1
+            return
+        lines = self.process.record(f"keep {int(obs.ply)}")
+        if any("record error" in l for l in lines):
+            self.record_errors += 1
+            _LOG.warning("record keep failed for %s: %s", self.team, lines)
+            return
+        self._record_key = key
+        self.records_kept += 1
+
+    def finish_record(self, outcome: int, end: str, path: str, decisions: int | None = None) -> dict:
+        """Spec v8 6.2: finish the game's kept records (``outcome`` -1/0/1 for this team; ``end`` normal, resigned
+        or discard; ``decisions`` = the game's plies, for moves-left as self-play's league games) and save them to
+        ``path`` as one HDST chunk (the engine writes it atomically). Returns {"records": n, "path": path or None}."""
+        if not self.record:
+            raise RuntimeError("finish_record needs record=True")
+        if outcome not in (-1, 0, 1) or end not in ("normal", "resigned", "discard"):
+            raise ValueError(f"finish_record: outcome -1/0/1 and end normal/resigned/discard, got {outcome}, {end}")
+        tail = f" {int(decisions)}" if decisions is not None else ""
+        self.process.record(f"game {outcome} {end}{tail}")
+        self._record_key = None
+        if end == "discard":
+            return {"records": 0, "path": None}
+        lines = self.process.record(f"save {path}")
+        saved = [l for l in lines if l.startswith("info string record saved ")]
+        if saved:
+            return {"records": int(saved[0].split()[4]), "path": path}
+        if any("nothing to save" in l for l in lines):
+            return {"records": 0, "path": None}
+        raise RuntimeError(f"record save failed: {lines}")
+
     def telemetry(self) -> dict:
         """The controller's counters (spec v5 continuity, v6 hybrid, v7 opponent pace and think head)."""
         return {"searches": self.searches, "passes": self.passes, "no_root_results": self.no_root_results,
@@ -1137,7 +1220,9 @@ class Wave2TeamController(UpstreamTeamController):
                 "opp_sit_pace": self.opp_sit_pace, "opp_k_estimates": dict(self.opp_k_estimates),
                 "opp_k_levels": dict(self.opp_k_levels), "think_looks": self.think_looks,
                 "think_head_missing": self.think_head_missing, "think_gain_sum": self.think_gain_sum,
-                "think_scale_sum": self.think_scale_sum}
+                "think_scale_sum": self.think_scale_sum, "records_kept": self.records_kept,
+                "records_dropped": self.records_dropped, "record_errors": self.record_errors,
+                "wall_ms_total": self.wall_ms_total, "charged_ms_total": self.charged_ms_total}
 
     def decide(self, seat: str, obs: Observation) -> Decision:
         missed = self._check_hybrid_wake(seat, obs)
@@ -1209,7 +1294,7 @@ HYBRID_WAKE_SLACK_MS = 100
 # Wave 2 controller options beyond CONTROLLER_KW (Wave2TeamController: our own action cost in the tree; spec v7:
 # the opponents' pace in the sit threshold and the learned time policy). The first two are whole ms; the others are
 # passed as given and validated by the controller.
-WAVE2_CONTROLLER_KW = ("root_min_ms", "root_lag_ms", "opp_sit_pace", "opp_clock_k", "think_head")
+WAVE2_CONTROLLER_KW = ("root_min_ms", "root_lag_ms", "opp_sit_pace", "opp_clock_k", "think_head", "record")
 _WAVE2_INT_KW = ("root_min_ms", "root_lag_ms")
 
 
@@ -1226,6 +1311,8 @@ def wave2_team(team: str, *, seed: int = 0, nodes: int = 400, **kw) -> dict:
     ``think_head``)."""
     flags = wave2_flag_options(**{k: kw.get(k) for k in (*WAVE2_FLAGS, *WAVE2_PRESETS)})
     options = {**flags, **(kw.get("engine_options") or {})}
+    if kw.get("record") is True:
+        options["RecordSearches"] = "true"  # spec v8 6.2 (only when on, so other rows send what they sent)
     # Fix 1 or fix 3 on: the engine's state must survive between searches, so no ucinewgame per search; the
     # controller sends one at its first search instead (spec v5, arena section).
     reuse = bool(kw.get("reuse_tree", False)) or wave2_carries_state(options)
@@ -1248,6 +1335,14 @@ def measure_wave2_ms_per_node(nodes: int = 800, repeats: int = 3, *, flags: dict
     kw.setdefault("cwd", WAVE2_ENGINE_DIR)
     kw["options"] = {**wave2_flag_options(**(flags or {})), "SeatClocksMs": "60000 60000 60000 60000",
                      "SeatPaceMs": "100 100 100 100", "SeatElapsedMs": "0 0 0 0", **(kw.get("options") or {})}
+    threads = os.environ.get("MEASURE_UNDER_FAIRY")
+    if threads:  # spec v8 3.2: load-true, measured while the Fairy team searches on its own cores
+        from arena.players.fairy import FairyLoad
+
+        with FairyLoad(threads=int(threads)) as load:
+            ms = measure_upstream_ms_per_node(nodes=nodes, repeats=repeats, **kw)
+        print(f"  measured under Fairy load ({threads} threads x 2 seats, {load.nodes} Fairy nodes)", flush=True)
+        return ms
     return measure_upstream_ms_per_node(nodes=nodes, repeats=repeats, **kw)
 
 

@@ -16,6 +16,12 @@ ARCH=apple-silicon``; NOTES.md). One process per seat: Fairy plays one board and
   limit, so its clock-comparing sit rules see zero clocks of its own) charged as exactly ``move_s`` (``charge="move"``). The charged think time is the engine's wall time for the search
   (``charge="wall"``, default) or ``nodes x ms_per_node`` (``charge="nodes"``, a fixed cost model). Fairy's
   ``nodestime`` option (nodes as time) was tried and stops after a few hundred nodes on this build, so it is not used.
+* Spec v8 3.2, ``charge="pace"`` with ``pace_k``: equal maximum think time per move on real clocks. Fairy gets its
+  real clocks (as with ``charge="wall"``) and ``go``; if no move has come ``T = own clock / pace_k`` wall-ms after
+  ``go``, the wrapper sends ``?`` (move now; measured ~30 ms to answer on the M4 Max) and charges ``min(wall, T)``.
+  Fairy may move sooner when its own time manager wants to. Telemetry per player: ``wall_ms_total``,
+  ``charged_ms_total``, ``nodes_total``, ``nps``. ``cpus`` pins a process with ``taskset -c`` (Linux; "auto" = this
+  seat's share of the job's CPUs, ``cpu_plan``); elsewhere it is ignored with a warning. docs/fairy_equal_pace.md.
 * Sitting is never left to the engine (its sit loops busy-wait on the wall clock, which the simulated arena cannot
   give it). Instead the wrapper reads Fairy's own ptells from each search: ``dead`` (it is mated without help) ->
   this seat sits (a wait until the next move lands, at most ``sit_ms``) while its clock has more than 1 s, as Fairy
@@ -26,8 +32,11 @@ ARCH=apple-silicon``; NOTES.md). One process per seat: Fairy plays one board and
 
 from __future__ import annotations
 
+import json
 import os
 import queue
+import shutil
+import sys
 import random
 import re
 import subprocess
@@ -46,6 +55,64 @@ _THINK_RE = re.compile(r"^\s*(\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)")
 XBOARD_MATE = 100000  # Fairy prints mate scores as +-(XBOARD_VALUE_MATE + moves), far above any cp score
 
 
+# Spec v8 6.6: a Fairy team of two processes x threads needs that many cores plus 2 for our engine and Python.
+PACE_TELEMETRY_ENV = "ARENA_PACE_TELEMETRY"  # a JSONL path: each pace player appends its totals when it closes
+RESERVED_ENV = "FAIRY_RESERVED_THREADS"  # set (threads per Fairy seat): our engine is pinned to the other cores
+
+
+def job_cpus() -> list[int] | None:
+    """The CPUs this process may run on (Linux), else None."""
+    if not hasattr(os, "sched_getaffinity"):
+        return None
+    return sorted(os.sched_getaffinity(0))
+
+
+def cpu_plan(threads: int, cpus: list[int] | None = None) -> dict | None:
+    """{"fairy": [seat 0 cpus, seat 1 cpus], "rest": [...]} out of ``cpus`` (default: the job's), the first
+    ``2 x threads`` to the Fairy team; None off Linux. Raises when fewer than ``2 x threads + 2`` cores are there."""
+    cpus = job_cpus() if cpus is None else sorted(cpus)
+    if cpus is None:
+        return None
+    need = 2 * int(threads) + 2
+    if len(cpus) < need:
+        raise RuntimeError(f"Fairy at {threads} threads per seat needs {need} cores (2 x {threads} for the Fairy "
+                           f"team, 2 for our engine and Python); this job has {len(cpus)}: {cpus}")
+    t = int(threads)
+    return {"fairy": [cpus[:t], cpus[t:2 * t]], "rest": cpus[2 * t:]}
+
+
+def reserved_rest_cpus() -> list[int] | None:
+    """Our engine's cores when ``FAIRY_RESERVED_THREADS`` is set (the gate's fairy arm), else None."""
+    threads = os.environ.get(RESERVED_ENV)
+    if not threads:
+        return None
+    plan = cpu_plan(int(threads))
+    return None if plan is None else plan["rest"]
+
+
+def pinned_command(cmd: list[str], cpus) -> list[str]:
+    """``cmd`` under ``taskset -c <cpus>`` (Linux with taskset), else ``cmd`` (with a warning when cpus were asked)."""
+    if not cpus:
+        return cmd
+    if not sys.platform.startswith("linux") or shutil.which("taskset") is None:
+        print(f"warning: cpu pinning {cpus} ignored (no taskset on {sys.platform})", file=sys.stderr, flush=True)
+        return cmd
+    text = cpus if isinstance(cpus, str) else ",".join(str(c) for c in cpus)
+    return ["taskset", "-c", text, *cmd]
+
+
+def append_telemetry(record: dict) -> None:
+    """One line into ``$ARENA_PACE_TELEMETRY`` (unset: nothing). Lines are short single writes (O_APPEND)."""
+    path = os.environ.get(PACE_TELEMETRY_ENV)
+    if not path:
+        return
+    try:
+        with open(path, "a") as f:
+            f.write(json.dumps(record, separators=(",", ":")) + "\n")
+    except OSError as error:
+        print(f"warning: pace telemetry not written to {path}: {error}", file=sys.stderr, flush=True)
+
+
 def fairy_available(binary: str = FAIRY_BINARY) -> bool:
     return os.path.isfile(binary) and os.access(binary, os.X_OK)
 
@@ -59,6 +126,7 @@ class FairyResult:
         self.wall_ms = 0
         self.ptells: list[str] = []
         self.lines: list[str] = []
+        self.stopped = False  # pace mode: the wrapper sent "?" at the deadline
         self.wants_piece = False  # it waited for a virtual drop: the wrapper sits instead
 
 
@@ -66,8 +134,9 @@ class FairyProcess:
     """One Fairy-Stockfish process in XBoard mode, playing one bughouse board."""
 
     def __init__(self, binary: str = FAIRY_BINARY, *, threads: int = 1, hash_mb: int = 64,
-                 timeout_s: float = 120.0) -> None:
+                 timeout_s: float = 120.0, cpus=None) -> None:
         self.binary = binary
+        self.cpus = cpus  # a core list for taskset -c (Linux), or None
         self.threads = int(threads)
         self.hash_mb = int(hash_mb)
         self.timeout_s = timeout_s
@@ -82,7 +151,7 @@ class FairyProcess:
             raise RuntimeError("FairyProcess is closed")
         if not fairy_available(self.binary):
             raise FileNotFoundError(f"Fairy-Stockfish binary missing: {self.binary}")
-        self._proc = subprocess.Popen([self.binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self._proc = subprocess.Popen(pinned_command([self.binary], self.cpus), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, text=True, bufsize=1)
         threading.Thread(target=self._reader, daemon=True).start()
         self._send("xboard")
@@ -125,9 +194,10 @@ class FairyProcess:
         self._wait_for(lambda l: l.strip() == f"pong {n}")
 
     def think(self, fen: str, *, base_ms: int, own_ms: int, opp_ms: int, partner_ms: int, partner_opp_ms: int,
-              partner_tells: tuple[str, ...] = (), move_s: int = 0) -> FairyResult:
+              partner_tells: tuple[str, ...] = (), move_s: int = 0, stop_ms: int = 0) -> FairyResult:
         """Search ``fen`` (side to move = this seat) under Fairy's own time manager, or for a fixed ``move_s`` whole
-        seconds (CECP ``st``, sent after the clocks: it zeroes Fairy's clock limits); return its move and ptells."""
+        seconds (CECP ``st``, sent after the clocks: it zeroes Fairy's clock limits); return its move and ptells.
+        ``stop_ms`` > 0 (spec v8 pace): send ``?`` that many wall-ms after ``go`` if no move has come."""
         self.start()
         self._send("new")
         self._send("variant bughouse")
@@ -162,8 +232,16 @@ class FairyProcess:
             return l.startswith(("move ", "resign", "1-0", "0-1", "1/2"))
 
         try:
-            line = self._wait_for(done, collect=res.lines,
-                                  timeout_s=max(5.0, (move_s if move_s > 0 else own_ms / 1000) + 5))
+            if stop_ms > 0:
+                try:
+                    line = self._wait_for(done, collect=res.lines, timeout_s=stop_ms / 1000)
+                except TimeoutError:
+                    res.stopped = True
+                    self._send("?")
+                    line = self._wait_for(done, collect=res.lines, timeout_s=max(5.0, own_ms / 1000 + 5))
+            else:
+                line = self._wait_for(done, collect=res.lines,
+                                      timeout_s=max(5.0, (move_s if move_s > 0 else own_ms / 1000) + 5))
         except TimeoutError:
             self._send("?")  # move now (stops a sit loop, if one ever starts)
             line = self._wait_for(lambda l: l.startswith("move "), collect=res.lines, timeout_s=10)
@@ -202,6 +280,52 @@ class FairyProcess:
             proc.kill()
 
 
+# A busy middlegame (Fairy searches it at full speed for as long as asked): the load-true measurement's position.
+LOAD_FEN = "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R[Pp] w KQkq - 6 5"
+MEASURE_UNDER_FAIRY_ENV = "MEASURE_UNDER_FAIRY"  # threads per seat: wave 2 ms/node is measured under Fairy load
+
+
+class FairyLoad:
+    """Spec v8 3.2, load-true ms/node: the Fairy team (two processes x ``threads``, pinned as in the games) searches
+    ``LOAD_FEN`` while the block runs, so our engine is measured on the machine it will play on.
+
+        with FairyLoad(threads=2):
+            ms = measure_wave2_ms_per_node(...)
+    """
+
+    def __init__(self, threads: int = 2, *, hash_mb: int = 256, binary: str | None = None, cpus=None,
+                 fen: str = LOAD_FEN) -> None:
+        if cpus is None:
+            plan = cpu_plan(threads)
+            cpus = None if plan is None else plan["fairy"]
+        self.procs = [FairyProcess(binary or FAIRY_BINARY, threads=threads, hash_mb=hash_mb,
+                                   cpus=cpus[i] if cpus else None) for i in range(2)]
+        self.fen = fen
+        self.nodes = 0
+
+    def __enter__(self) -> "FairyLoad":
+        for p in self.procs:
+            p.start()
+            for cmd in ("new", "variant bughouse", "force", f"setboard {self.fen}", "st 3600"):
+                p._send(cmd)
+            p._ping(3)
+            p._send("go")
+        return self
+
+    def __exit__(self, *exc) -> None:
+        for p in self.procs:
+            try:
+                p._send("?")
+                lines: list[str] = []
+                p._wait_for(lambda l: l.startswith("move "), collect=lines, timeout_s=10)
+                last = [int(m.group(4)) for m in map(_THINK_RE.match, lines) if m]
+                self.nodes += last[-1] if last else 0  # what the load searched (evidence it ran)
+            except Exception:  # noqa: BLE001 - the load is best effort; closing below kills it anyway
+                pass
+            finally:
+                p.close()
+
+
 def holdings_fen(fen: str) -> str:
     """The arena's bracket FEN is what Fairy's setboard reads for bughouse; promoted markers ``~`` included."""
     return fen
@@ -213,11 +337,20 @@ class FairyPlayer:
     kind = "fairy"
 
     def __init__(self, seat: str, process: FairyProcess, *, base_ms: int = 60000, sit_ms: int = 1000,
-                 charge: str = "wall", ms_per_node: float = FAIRY_MS_PER_NODE, move_s: int = 0) -> None:
-        if charge not in ("wall", "nodes", "move"):
-            raise ValueError(f"charge must be 'wall', 'nodes' or 'move', got {charge!r}")
+                 charge: str = "wall", ms_per_node: float = FAIRY_MS_PER_NODE, move_s: int = 0,
+                 pace_k: float | None = None) -> None:
+        if charge not in ("wall", "nodes", "move", "pace"):
+            raise ValueError(f"charge must be 'wall', 'nodes', 'move' or 'pace', got {charge!r}")
         if charge == "move" and move_s <= 0:
             raise ValueError("charge='move' needs move_s > 0")
+        if charge == "pace":
+            if isinstance(pace_k, bool) or not isinstance(pace_k, (int, float)) or not pace_k > 0:
+                raise ValueError(f"charge='pace' needs pace_k > 0, got {pace_k!r}")
+        elif pace_k is not None:
+            raise ValueError("pace_k needs charge='pace'")
+        self.pace_k = None if pace_k is None else float(pace_k)
+        self.charged_ms_total = 0
+        self.stops = 0  # pace: searches the wrapper stopped with "?"
         self.move_s = max(0, int(move_s))
         self.seat = seat
         self.process = process
@@ -263,11 +396,12 @@ class FairyPlayer:
         board = BOARD_OF[self.seat]
         partner = PARTNER[self.seat]
         tells = tuple(w for w, on in self._partner_state.items() if on)
+        budget = max(1, int(own / self.pace_k)) if self.charge == "pace" else 0
         res = self.process.think(holdings_fen(obs.fens[board]), base_ms=self.base_ms, own_ms=own,
                                  opp_ms=int(obs.clocks_ms[OPPONENT[self.seat]]),
                                  partner_ms=int(obs.clocks_ms[partner]),
                                  partner_opp_ms=int(obs.clocks_ms[OPPONENT[partner]]), partner_tells=tells,
-                                 move_s=self.move_s)
+                                 move_s=self.move_s, stop_ms=budget)
         self.searches += 1
         self.nodes_total += res.nodes
         self.wall_ms_total += res.wall_ms
@@ -275,8 +409,12 @@ class FairyPlayer:
             think = res.wall_ms
         elif self.charge == "move":
             think = self.move_s * 1000  # the fixed per-move budget, whatever the loaded machine gave the search
+        elif self.charge == "pace":
+            think = min(res.wall_ms, budget)  # what it used, at most T (the "?" latency is not charged)
+            self.stops += int(res.stopped)
         else:
             think = int(round(res.nodes * self.ms_per_node))
+        self.charged_ms_total += think
         msgs = tuple(self._msg(w) for w in res.ptells if w.split()[0] in ("sit", "x", "dead", "fast", "slow", "go"))
         words = [w.split()[0] for w in res.ptells]
         if "dead" in words:
@@ -306,7 +444,20 @@ class FairyPlayer:
                 max(-1.0, min(1.0, res.score / 1000.0))
         return Decision(kind="move", uci=move, think_ms=think, nodes=res.nodes, eval=q, messages=msgs)
 
+    @property
+    def nps(self) -> float | None:
+        """Nodes per wall second over this player's searches (None before any)."""
+        return self.nodes_total * 1000.0 / self.wall_ms_total if self.wall_ms_total else None
+
+    def telemetry(self) -> dict:
+        return {"kind": "fairy", "seat": self.seat, "charge": self.charge, "pace_k": self.pace_k,
+                "threads": self.process.threads, "searches": self.searches, "stops": self.stops,
+                "wall_ms_total": self.wall_ms_total, "charged_ms_total": self.charged_ms_total,
+                "nodes_total": self.nodes_total, "nps": self.nps}
+
     def close(self) -> None:
+        if self.charge == "pace" and not self.process.closed:
+            append_telemetry(self.telemetry())
         self.process.close()
 
 
@@ -314,10 +465,24 @@ def fairy_team(team: str, *, seed: int = 0, nodes: int = 0, **kw) -> dict:
     """{seat: FairyPlayer} for one team (``kind="fairy"``): two processes, each seat on its own board. ``nodes`` is
     ignored (Fairy runs its own time manager); options ``binary``, ``threads``, ``hash_mb``, ``base_ms``,
     ``sit_ms``, ``charge``, ``ms_per_node``, ``move_s`` (fixed whole seconds per move, CECP ``st``; with
-    ``charge="move"`` each search costs exactly that on the arena clock: the matched-time setting)."""
+    ``charge="move"`` each search costs exactly that on the arena clock: the matched-time setting), spec v8's
+    ``pace_k`` (with ``charge="pace"``) and ``cpus``: "auto" (this team's seats get the first 2 x threads of the
+    job's CPUs, ``cpu_plan``; refused below 2 x threads + 2 cores), or [[seat 0 cores], [seat 1 cores]]."""
     pkw = {k: kw[k] for k in ("threads", "hash_mb") if kw.get(k) is not None}
-    fkw = {k: kw[k] for k in ("base_ms", "sit_ms", "charge", "ms_per_node", "move_s") if kw.get(k) is not None}
-    return {s: FairyPlayer(s, FairyProcess(kw.get("binary") or FAIRY_BINARY, **pkw), **fkw) for s in team_seats(team)}
+    fkw = {k: kw[k] for k in ("base_ms", "sit_ms", "charge", "ms_per_node", "move_s", "pace_k")
+           if kw.get(k) is not None}
+    seats = team_seats(team)
+    cpus = kw.get("cpus")
+    if cpus == "auto":
+        plan = cpu_plan(int(kw.get("threads") or 1))
+        cpus = None if plan is None else plan["fairy"]
+        if plan is None:
+            print("warning: cpus 'auto' ignored (no CPU affinity on this platform)", file=sys.stderr, flush=True)
+    elif cpus is not None and (len(cpus) != len(seats) or any(not isinstance(c, (list, tuple)) for c in cpus)):
+        raise ValueError(f"cpus must be 'auto' or one core list per seat, got {cpus!r}")
+    return {s: FairyPlayer(s, FairyProcess(kw.get("binary") or FAIRY_BINARY, cpus=cpus[i] if cpus else None, **pkw),
+                           **fkw) for i, s in enumerate(seats)}
 
 
-__all__ = ["FairyProcess", "FairyPlayer", "FairyResult", "fairy_team", "fairy_available", "FAIRY_BINARY"]
+__all__ = ["FairyProcess", "FairyPlayer", "FairyResult", "fairy_team", "fairy_available", "FAIRY_BINARY", "cpu_plan",
+           "job_cpus", "pinned_command", "reserved_rest_cpus", "append_telemetry", "PACE_TELEMETRY_ENV", "RESERVED_ENV", "FairyLoad", "MEASURE_UNDER_FAIRY_ENV"]
