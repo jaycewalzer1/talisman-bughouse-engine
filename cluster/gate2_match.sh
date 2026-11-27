@@ -26,6 +26,19 @@
 # GATE2_EQUAL_K (110), GATE2_SEED_BASE (7000), GATE2_OPP_SIT (observed|own_k), GATE2_ARMS ("equal free"),
 # GATE2_TIME (05:00:00), MAX_TRIES (3), DRY_RUN (1: print the sbatch commands, submit nothing), NO_SUBMIT,
 # SBATCH_DEPENDENCY (e.g. afterok:<build job>; sbatch does not read it, so it is passed as --dependency).
+# Spec v8 (docs/custom_engine_spec_v8_exploiters.md 6.4), all off unless asked for:
+#   fairy  arm vs Fairy-Stockfish at equal pace (docs/fairy_equal_pace.md): pool arena/pools/wave2_fairy.json,
+#          opponent fairy-equal (charge pace, pace_k GATE2_FAIRY_K 110, GATE2_FAIRY_THREADS 2 per seat), our side
+#          clock_k GATE2_FAIRY_K, no think head; GATE2_FAIRY_WORKERS (1) games at a time; our ms/node measured under
+#          the Fairy team's load (MEASURE_UNDER_FAIRY), our engine kept off its cores (FAIRY_RESERVED_THREADS), wall
+#          and charged time per side logged (ARENA_PACE_TELEMETRY, <arm>/part<k>/pace_telemetry.jsonl).
+#   Every merged arm also writes <arm>/done; a call returns at once only when every arm it asks for is done, and the
+#   net-level done is written when every arm of the call is merged. A net dir may hold any subset of arms: settings
+#   are compared without "arms", an arm the dir lacks is added to config.json, and the fairy arm's own settings
+#   (config.json "arm_settings") are compared per arm.
+#   GATE2_REUSE_ROOT=<RUN_ROOT>[,...]: before submitting an arm, copy it (summary.json with "reused_from",
+#   pairs.tsv, done) from another run's net dir for the same network that has it done with the same settings,
+#   contender options and engine code.
 set -euo pipefail
 RUN_ROOT="${1:-}"; LABEL="${2:-}"; ONNX="${3:-}"
 [ -n "$RUN_ROOT" ] && [ -n "$LABEL" ] && [ -n "$ONNX" ] || { echo "usage: gate2_match.sh RUN_ROOT LABEL ONNX" >&2; exit 2; }
@@ -42,14 +55,17 @@ EQUAL_K="${GATE2_EQUAL_K:-110}"
 SEED_BASE="${GATE2_SEED_BASE:-7000}"
 OPP_SIT="${GATE2_OPP_SIT:-observed}"
 ARMS="${GATE2_ARMS:-equal free}"
+FAIRY_K="${GATE2_FAIRY_K:-110}"
+FAIRY_THREADS="${GATE2_FAIRY_THREADS:-2}"
+FAIRY_WORKERS="${GATE2_FAIRY_WORKERS:-1}"
 MAX_TRIES="${MAX_TRIES:-3}"
 PY=.venv/bin/python
 RUN=$(basename "$RUN_ROOT")
-for v in GAMES PARTS BASE_MS FREE_K EQUAL_K SEED_BASE MAX_TRIES; do
+for v in GAMES PARTS BASE_MS FREE_K EQUAL_K SEED_BASE MAX_TRIES FAIRY_K FAIRY_THREADS FAIRY_WORKERS; do
   case "${!v}" in ''|*[!0-9]*) echo "gate2: $v must be a whole number, not '${!v}'" >&2; exit 2 ;; esac
 done
 case "$OPP_SIT" in observed|own_k) ;; *) echo "gate2: GATE2_OPP_SIT is observed or own_k" >&2; exit 2 ;; esac
-for a in $ARMS; do case "$a" in equal|free) ;; *) echo "gate2: unknown arm '$a' (equal, free)" >&2; exit 2 ;; esac; done
+for a in $ARMS; do case "$a" in equal|free|fairy) ;; *) echo "gate2: unknown arm '$a' (equal, free, fairy)" >&2; exit 2 ;; esac; done
 [ "$PARTS" -ge 1 ] && [ $((GAMES % (2 * PARTS))) -eq 0 ] || { echo "GATE2_GAMES must split into colour-swapped pairs over $PARTS parts" >&2; exit 2; }
 # eval.sbatch takes its folder relative to the repo's runs/ (it writes runs/<NAME>)
 case "$RUN_ROOT/" in "$REPO/runs/"*) ;; *) echo "$RUN_ROOT is not under $REPO/runs: eval.sbatch cannot write there" >&2; exit 1 ;; esac
@@ -63,11 +79,23 @@ g, p, b, f, e, s, o, arms = sys.argv[1:]
 print(json.dumps({"games": int(g), "parts": int(p), "base_ms": int(b), "free_k": int(f), "equal_k": int(e),
                   "seed_base": int(s), "opp_sit": o, "arms": arms.split()}, sort_keys=True))' \
   "$GAMES" "$PARTS" "$BASE_MS" "$FREE_K" "$EQUAL_K" "$SEED_BASE" "$OPP_SIT" "$ARMS")
-same_settings() {  # $1: a JSON file holding the settings (or a config.json with "settings")
+# The fairy arm's own settings (spec v8): recorded in config.json "arm_settings" and compared per arm.
+FAIRY_SETTINGS=$($PY -c '
+import json, sys
+g, p, b, s, o, k, t, w = sys.argv[1:]
+print(json.dumps({"games": int(g), "parts": int(p), "base_ms": int(b), "seed_base": int(s), "opp_sit": o, "k": int(k),
+                  "threads": int(t), "workers": int(w)}, sort_keys=True))' \
+  "$GAMES" "$PARTS" "$BASE_MS" "$SEED_BASE" "$OPP_SIT" "$FAIRY_K" "$FAIRY_THREADS" "$FAIRY_WORKERS")
+same_settings() {  # $1: a JSON file holding the settings (or a config.json with "settings"); "arms" is not compared
   $PY -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
-sys.exit(0 if d.get("settings", d) == json.loads(sys.argv[2]) else 1)' "$1" "$SETTINGS"
+a, b = d.get("settings", d), json.loads(sys.argv[2])
+sys.exit(0 if {k: v for k, v in a.items() if k != "arms"} == {k: v for k, v in b.items() if k != "arms"} else 1)' \
+    "$1" "$SETTINGS"
+}
+arm_done() {  # $1 arm: merged (<arm>/done, or a v7 net dir that is done with the arm merged)
+  [ -e "$OUT/$1/done" ] || { [ -e "$OUT/done" ] && [ -f "$OUT/$1/summary.json" ]; }
 }
 if [ -f "$RUN_ROOT/gate2/settings.json" ] && ! same_settings "$RUN_ROOT/gate2/settings.json"; then
   echo "gate2 $LABEL: settings $SETTINGS differ from $RUN_ROOT/gate2/settings.json; refused" >&2; exit 1
@@ -75,7 +103,16 @@ fi
 if [ -f "$OUT/config.json" ] && ! same_settings "$OUT/config.json"; then
   echo "gate2 $LABEL: $OUT was played with other settings than $SETTINGS; refused (never mixed)" >&2; exit 1
 fi
-[ -e "$OUT/done" ] && exit 0
+if [ -f "$OUT/config.json" ] && [[ " $ARMS " == *" fairy "* ]] && ! $PY -c '
+import json, sys
+c = json.load(open(sys.argv[1]))
+have = (c.get("arm_settings") or {}).get("fairy")
+sys.exit(0 if have is None or have == json.loads(sys.argv[2]) else 1)' "$OUT/config.json" "$FAIRY_SETTINGS"; then
+  echo "gate2 $LABEL: $OUT played its fairy arm with other settings than $FAIRY_SETTINGS; refused (never mixed)" >&2; exit 1
+fi
+every_arm_done=1
+for a in $ARMS; do arm_done "$a" || every_arm_done=0; done
+[ "$every_arm_done" = 1 ] && exit 0
 
 # The engine the run plays: the commit in its launch_settings.txt ("engine <sha>"), else the pin. The checkout may be
 # at another commit only when the engine code is the same (eval.sbatch then gets the checkout's HEAD as ENGINE_REF).
@@ -91,11 +128,11 @@ fi
 # wave2.json or a default does not change what a resubmitted part plays.
 mkdir -p "$OUT" && touch "$OUT/jobs.tsv"
 if [ ! -f "$OUT/config.json" ]; then
-  $PY - "$RUN_ROOT/gate2/wave2.json" "$ONNX" "$OUT" "$LABEL" "$SHA" "$have" "$SETTINGS" > "$OUT/config.json.tmp" <<'EOF'
+  $PY - "$RUN_ROOT/gate2/wave2.json" "$ONNX" "$OUT" "$LABEL" "$SHA" "$have" "$SETTINGS" "$FAIRY_SETTINGS" > "$OUT/config.json.tmp" <<'EOF'
 import json, os, shutil, sys
 sys.path.insert(0, os.getcwd())
 from arena.players.upstream import WAVE2_FLAGS, wave2_flag_options
-wave2_json, onnx, out, label, sha, ref, settings = sys.argv[1:]
+wave2_json, onnx, out, label, sha, ref, settings, fairy = sys.argv[1:]
 settings = json.loads(settings)
 gate = json.load(open(wave2_json))
 # The engine flags as arena player options, only those off the arena's wave 2 values (base_mix and seat_move_times
@@ -108,22 +145,59 @@ model = os.path.join(out, "model.onnx")
 shutil.copyfile(onnx, model + ".tmp")
 os.replace(model + ".tmp", model)
 base = {**kw, "model": model, "opp_sit_pace": settings["opp_sit"]}
+fairy = json.loads(fairy)
 arms = {"equal": {**base, "clock_k": settings["equal_k"]},
-        "free": {**base, "clock_k": settings["free_k"], "think_head": True}}
-json.dump({"label": label, "sha256": sha, "source": onnx, "engine_ref": ref, "settings": settings,
-           "wave2": gate, "opponent": "upstream-it13", "opponent_kw": {},
-           "contender_kw": {a: arms[a] for a in settings["arms"]}}, sys.stdout, indent=1)
+        "free": {**base, "clock_k": settings["free_k"], "think_head": True},
+        "fairy": {**base, "clock_k": fairy["k"]}}
+config = {"label": label, "sha256": sha, "source": onnx, "engine_ref": ref, "settings": settings,
+          "wave2": gate, "opponent": "upstream-it13", "opponent_kw": {},
+          "contender_kw": {a: arms[a] for a in settings["arms"]}}
+if "fairy" in settings["arms"]:  # spec v8: only then, so v7 net dirs' config.json is what it was
+    config["arm_settings"] = {"fairy": fairy}
+    config["arm_opponent"] = {"fairy": {"name": "fairy-equal", "pool": "arena/pools/wave2_fairy.json",
+                                        "opponent_kw": {"pace_k": fairy["k"], "threads": fairy["threads"],
+                                                        "base_ms": settings["base_ms"]}}}
+json.dump(config, sys.stdout, indent=1)
 EOF
   mv "$OUT/config.json.tmp" "$OUT/config.json"
   echo "gate2 $LABEL: net dir $OUT"
+else
+  # Spec v8: a net dir may get arms later (an incumbent's fairy arm, then its equal floor as a candidate): the
+  # missing arms are added from the options stored in config.json; arms already there are never changed.
+  added=$($PY - "$OUT/config.json" "$ARMS" "$FAIRY_SETTINGS" <<'EOF'
+import json, os, sys
+path, arms, fairy = sys.argv[1], sys.argv[2].split(), json.loads(sys.argv[3])
+c = json.load(open(path))
+missing = [a for a in arms if a not in c["contender_kw"]]
+if missing:
+    base = {k: v for k, v in c["contender_kw"][next(iter(c["contender_kw"]))].items()
+            if k not in ("clock_k", "think_head")}
+    for a in missing:
+        c["contender_kw"][a] = {**base, "clock_k": {"equal": c["settings"]["equal_k"], "free": c["settings"]["free_k"],
+                                                     "fairy": fairy["k"]}[a], **({"think_head": True} if a == "free" else {})}
+        if a == "fairy":
+            c.setdefault("arm_settings", {})["fairy"] = fairy
+            c.setdefault("arm_opponent", {})["fairy"] = {
+                "name": "fairy-equal", "pool": "arena/pools/wave2_fairy.json",
+                "opponent_kw": {"pace_k": fairy["k"], "threads": fairy["threads"], "base_ms": c["settings"]["base_ms"]}}
+    c["settings"]["arms"] = c["settings"]["arms"] + missing
+    with open(path + ".tmp", "w") as f:
+        json.dump(c, f, indent=1)
+    os.replace(path + ".tmp", path)
+print(" ".join(missing))
+EOF
+)
+  [ -n "$added" ] && echo "gate2 $LABEL: arms $added added to $OUT"
 fi
 
-# One line per arm: name, contender options, engine ref (all from config.json)
+# One line per arm of this call: name, contender options, engine ref (all from config.json), and for the fairy arm
+# the opponent's options.
 lines=$($PY -c '
 import json, sys
 c = json.load(open(sys.argv[1]))
-for a in c["settings"]["arms"]:
-    print("\t".join([a, json.dumps(c["contender_kw"][a]), c["engine_ref"]]))' "$OUT/config.json")
+for a in sys.argv[2].split():
+    extra = [json.dumps(c["arm_opponent"][a]["opponent_kw"])] if a in c.get("arm_opponent", {}) else []
+    print("\t".join([a, json.dumps(c["contender_kw"][a]), c["engine_ref"], *extra]))' "$OUT/config.json" "$ARMS")
 # A failed squeue is not an empty queue: resubmitting then would put a second job on a part still being played.
 if ! queued=$(squeue -h -u "$USER" -o "%j" 2>/dev/null); then
   [ "${NO_SUBMIT:-0}" = 1 ] || echo "gate2 $LABEL: squeue failed; merging only, nothing submitted"
@@ -208,6 +282,34 @@ summary = {"arm": arm, "label": cfg["label"], "sha16": cfg["sha256"][:16], "game
            "base_ms": cfg["settings"]["base_ms"], "engine_ref": cfg["engine_ref"]}
 if missing is not None:
     summary["think_head_missing"] = missing
+if arm in cfg.get("arm_opponent", {}):  # spec v8: the fairy arm's opponent, pace and hardware evidence
+    opp = cfg["arm_opponent"][arm]
+    summary["opponent"] = opp["name"]
+    tel = {"learner": [0, 0], "fairy": [0, 0]}
+    fairy_nodes = fairy_wall = 0
+    for part in parts:
+        try:
+            lines = open(os.path.join(part, "pace_telemetry.jsonl")).read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                t = json.loads(line)
+            except ValueError:
+                continue
+            side = "fairy" if t.get("kind") == "fairy" else "learner"
+            tel[side][0] += t.get("wall_ms_total", 0)
+            tel[side][1] += t.get("charged_ms_total", 0)
+            if side == "fairy":
+                fairy_nodes += t.get("nodes_total", 0)
+                fairy_wall += t.get("wall_ms_total", 0)
+    summary["wall_over_charged"] = {k: round(w / c, 4) if c else None for k, (w, c) in tel.items()}
+    ratio = summary["wall_over_charged"]["learner"]
+    summary["pace_unfair"] = ratio is not None and not 0.9 <= ratio <= 1.1
+    summary["fairy_nps_mean"] = round(fairy_nodes * 1000 / fairy_wall) if fairy_wall else None
+    threads = cfg["arm_settings"][arm]["threads"]
+    summary["fairy_cpu_s"] = round(sum(float(g.get("wall_s") or 0) for g in games) * threads * 2, 1)
+    summary["opponent_kw"] = opp["opponent_kw"]
 with open(os.path.join(adir, "pairs.tsv.tmp"), "w") as f:
     f.write("part\tpair_index\topening_id\tcontender_team\tscore_pair\tgame_ids\n")
     for ((k, i), gs), s in zip(pairs, scores):
@@ -216,6 +318,8 @@ with open(os.path.join(adir, "pairs.tsv.tmp"), "w") as f:
 os.replace(os.path.join(adir, "pairs.tsv.tmp"), os.path.join(adir, "pairs.tsv"))
 json.dump(summary, open(os.path.join(adir, "summary.json.tmp"), "w"), indent=1)
 os.replace(os.path.join(adir, "summary.json.tmp"), os.path.join(adir, "summary.json"))
+with open(os.path.join(adir, "done"), "w") as f:  # spec v8: per-arm done
+    f.write(__import__("time").strftime("%Y-%m-%dT%H:%M:%S") + "\n")
 if not n:
     print(f"gate2 {cfg['label']} {arm}: no finished pairs ({len(games)} games, {errors} errors, gave up {gave_up}); "
           "merged as 0 pairs, the gate cannot promote", file=sys.stderr)
@@ -229,8 +333,53 @@ EOF
 # (docs/speed_gap.md, 4ffe3f6, audit #4).
 W2=(POOL=arena/pools/wave2.json SETUP=pool OPENINGS=bughouse RULES=v3 MEASURE=1 MEASURE_NODES=800
     "WARM_KINDS=upstream wave2" "MEASURE_WARM_MS=${MEASURE_WARM_MS:-3000}" "MEASURE_REPEATS=${MEASURE_REPEATS:-10}")
+# Spec v8: the fairy arm's extra job settings (Fairy pool and opponent, its workers, load-true measurement, our engine
+# off the Fairy cores, pace telemetry per part).
+FAIRY_W2=(POOL=arena/pools/wave2_fairy.json SETUP=pool OPENINGS=bughouse RULES=v3 MEASURE=1 MEASURE_NODES=800
+          "WARM_KINDS=wave2" "MEASURE_WARM_MS=${MEASURE_WARM_MS:-3000}" "MEASURE_REPEATS=${MEASURE_REPEATS:-10}"
+          "WORKERS=$FAIRY_WORKERS" "MEASURE_UNDER_FAIRY=$FAIRY_THREADS" "FAIRY_RESERVED_THREADS=$FAIRY_THREADS")
+reuse_arm() {  # $1 arm: copy it from a GATE2_REUSE_ROOT run with the same settings, options and engine code
+  local root other
+  [ -n "${GATE2_REUSE_ROOT:-}" ] || return 1
+  for root in ${GATE2_REUSE_ROOT//,/ }; do
+    case "$root" in /*) ;; *) root="$REPO/$root" ;; esac
+    other="$root/gate2/nets/${SHA:0:16}"
+    [ -e "$other/$1/done" ] && [ -f "$other/$1/summary.json" ] && [ -f "$other/$1/pairs.tsv" ] || continue
+    [ "$(cd "$other" && pwd -P)" = "$(cd "$OUT" && pwd -P)" ] && continue
+    oref=$($PY -c 'import json, sys; print(json.load(open(sys.argv[1]))["engine_ref"])' "$other/config.json" 2>/dev/null) || continue
+    if [ "$oref" != "$have" ] && ! git -C "$W2_DIR" diff --quiet "$oref" "$have" -- engine 2>/dev/null; then
+      echo "gate2 $LABEL $1: not reused from $other (engine $oref differs)"; continue
+    fi
+    if ! $PY - "$other/config.json" "$OUT/config.json" "$1" <<'EOF'
+import json, sys
+o, m, arm = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
+keys = ("games", "parts", "base_ms", "seed_base", "opp_sit") + {"equal": ("equal_k",), "free": ("free_k",)}.get(arm, ())
+same = (o["sha256"] == m["sha256"] and all(o["settings"].get(k) == m["settings"].get(k) for k in keys)
+        and (o.get("arm_settings") or {}).get(arm) == (m.get("arm_settings") or {}).get(arm)
+        and {k: v for k, v in o["contender_kw"].get(arm, {}).items() if k != "model"}
+        == {k: v for k, v in m["contender_kw"][arm].items() if k != "model"})
+sys.exit(0 if same else 1)
+EOF
+    then
+      echo "gate2 $LABEL $1: not reused from $other (other settings or options)"; continue
+    fi
+    mkdir -p "$OUT/$1"
+    $PY - "$other/$1/summary.json" "$OUT/$1/summary.json" "$other" <<'EOF'
+import json, os, sys
+s = json.load(open(sys.argv[1]))
+s["reused_from"] = sys.argv[3]
+json.dump(s, open(sys.argv[2] + ".tmp", "w"), indent=1)
+os.replace(sys.argv[2] + ".tmp", sys.argv[2])
+EOF
+    cp "$other/$1/pairs.tsv" "$OUT/$1/pairs.tsv.tmp" && mv "$OUT/$1/pairs.tsv.tmp" "$OUT/$1/pairs.tsv"
+    cp "$other/$1/done" "$OUT/$1/done"
+    echo "gate2 $LABEL $1: reused from $other"
+    return 0
+  done
+  return 1
+}
 all_done=1
-while IFS=$'\t' read -r arm ckw ref; do
+while IFS=$'\t' read -r arm ckw ref okw; do
   adir="$OUT/$arm"
   # eval.sbatch plays only ENGINE_REF exactly, so a part gets the checkout's HEAD, not the commit frozen in
   # config.json: after the fork moves on (engine/ unchanged), a resubmitted part would be refused.
@@ -240,7 +389,11 @@ while IFS=$'\t' read -r arm ckw ref; do
   else
     NO_SUBMIT_ARM=0
   fi
-  [ -f "$adir/summary.json" ] && continue
+  if [ -f "$adir/summary.json" ]; then
+    [ -e "$adir/done" ] || date +%FT%T > "$adir/done"  # merged by a v7 call: mark the arm done too
+    continue
+  fi
+  reuse_arm "$arm" && continue
   parts_done=1
   for k in $(seq "$PARTS"); do
     dir="$adir/part$k"
@@ -259,8 +412,14 @@ while IFS=$'\t' read -r arm ckw ref; do
       echo "gate2 $LABEL $arm part$k: not submitted ($RUN_ROOT/STOP_WORKERS)"; continue
     fi
     mkdir -p "$dir"
-    vars=(NAME="${dir#"$REPO"/runs/}" ENGINE_REF="$have" OPPONENT=upstream-it13 CONTENDER_KW="$ckw" BASE_MS="$BASE_MS"
-          PAIRS=$((GAMES / 2 / PARTS)) SEED=$((SEED_BASE + k)) "${W2[@]}")
+    if [ "$arm" = fairy ]; then
+      vars=(NAME="${dir#"$REPO"/runs/}" ENGINE_REF="$have" OPPONENT=fairy-equal CONTENDER_KW="$ckw" OPPONENT_KW="$okw"
+            BASE_MS="$BASE_MS" PAIRS=$((GAMES / 2 / PARTS)) SEED=$((SEED_BASE + k)) "${FAIRY_W2[@]}"
+            "ARENA_PACE_TELEMETRY=$dir/pace_telemetry.jsonl")
+    else
+      vars=(NAME="${dir#"$REPO"/runs/}" ENGINE_REF="$have" OPPONENT=upstream-it13 CONTENDER_KW="$ckw" BASE_MS="$BASE_MS"
+            PAIRS=$((GAMES / 2 / PARTS)) SEED=$((SEED_BASE + k)) "${W2[@]}")
+    fi
     if [ "${DRY_RUN:-0}" = 1 ]; then
       printf 'DRY_RUN'; printf ' %q' "${vars[@]}" sbatch --parsable ${SBATCH_DEPENDENCY:+--dependency=$SBATCH_DEPENDENCY} -J "$name" -t "${GATE2_TIME:-05:00:00}" -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
       id="dry$k"

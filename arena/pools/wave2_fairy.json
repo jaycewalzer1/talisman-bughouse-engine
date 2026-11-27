@@ -1,0 +1,20 @@
+{
+  "contender": {
+    "name": "wave2",
+    "setup": "centralized",
+    "kind": "wave2",
+    "nodes": 800,
+    "player_kw": {"clock_k": 110, "max_nodes": 100000, "serial": true, "charge": "searched",
+                  "root_min_ms": 100, "root_lag_ms": 75},
+    "group": "target",
+    "weight": 1.0,
+    "path": null
+  },
+  "shares": {"target": 1.0, "snapshot": 0.0, "variant": 0.0},
+  "snapshot_window": 5,
+  "opponents": [
+    {"name": "fairy-equal", "setup": "silent", "kind": "fairy", "nodes": 0,
+     "player_kw": {"charge": "pace", "pace_k": 110, "threads": 2, "hash_mb": 256, "cpus": "auto", "base_ms": 60000},
+     "group": "target", "weight": 1.0, "path": null}
+  ]
+}

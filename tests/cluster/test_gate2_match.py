@@ -280,3 +280,176 @@ def test_without_sbatch_dependency_no_dependency_is_passed(gate):
     assert r.returncode == 0, r.stderr
     deps = [(gate.q / f).read_text().strip() for f in os.listdir(gate.q) if f.endswith(".dep")]
     assert len(deps) == 8 and set(deps) == {""}
+
+
+# ---------------------------------------------------------------------------------------------- spec v8 (6.4)
+
+FAIRY = {"GATE2_GAMES": 8, "GATE2_PARTS": 2}
+
+
+def _dry(r):
+    return [line for line in r.stdout.splitlines() if line.startswith("DRY_RUN")]
+
+
+def test_fairy_arm_sbatch_lines(gate):
+    r = gate.call(DRY_RUN=1, GATE2_ARMS="fairy", **FAIRY)
+    assert r.returncode == 0, r.stderr
+    lines = _dry(r)
+    assert len(lines) == 2
+    sha8 = gate.sha[:8]
+    for k, line in enumerate(lines, 1):
+        assert f"-J g2_g1_{sha8}_fairy_p{k} " in line and f"SEED={7000 + k} " in line and " PAIRS=2 " in line
+        assert "OPPONENT=fairy-equal" in line and "POOL=arena/pools/wave2_fairy.json SETUP=pool OPENINGS=bughouse" in line
+        assert "RULES=v3 MEASURE=1 MEASURE_NODES=800 WARM_KINDS=wave2 MEASURE_WARM_MS=3000 MEASURE_REPEATS=10" in line
+        assert "WORKERS=1 MEASURE_UNDER_FAIRY=2 FAIRY_RESERVED_THREADS=2" in line
+        assert f"ARENA_PACE_TELEMETRY={gate.net}/fairy/part{k}/pace_telemetry.jsonl" in line
+        assert "upstream-it13" not in line
+    config = json.loads((gate.net / "config.json").read_text())
+    assert config["settings"]["arms"] == ["fairy"]
+    assert config["contender_kw"]["fairy"]["clock_k"] == 110 and "think_head" not in config["contender_kw"]["fairy"]
+    assert config["arm_settings"]["fairy"] == {"games": 8, "parts": 2, "base_ms": 60000, "seed_base": 7000,
+                                               "opp_sit": "observed", "k": 110, "threads": 2, "workers": 1}
+    assert config["arm_opponent"]["fairy"]["opponent_kw"] == {"pace_k": 110, "threads": 2, "base_ms": 60000}
+    assert "OPPONENT_KW=\\{\\\"pace_k\\\":\\ 110" in lines[0]
+    r = gate.call(DRY_RUN=1, GATE2_ARMS="fairy", GATE2_FAIRY_K=80, GATE2_FAIRY_THREADS=3, GATE2_FAIRY_WORKERS=2,
+                  **FAIRY)
+    assert r.returncode == 1 and "fairy arm with other settings" in r.stderr  # never mixed per arm
+    assert gate.call(DRY_RUN=1, GATE2_ARMS="fairy bogus", **FAIRY).returncode == 2
+    assert gate.call(DRY_RUN=1, GATE2_FAIRY_K="x", **FAIRY).returncode == 2
+
+
+def _finish_all(gate, arm, parts=2, pairs=2, telemetry=None):
+    for k in range(1, parts + 1):
+        gate.finish(arm, k, pairs=pairs)
+        if telemetry:
+            (gate.net / arm / f"part{k}" / "pace_telemetry.jsonl").write_text(
+                "".join(json.dumps(t) + "\n" for t in telemetry))
+    for name in os.listdir(gate.q):
+        if name.endswith(".state"):
+            (gate.q / name).write_text("COMPLETED\n")
+
+
+def test_per_arm_done_and_arms_added_later(gate):
+    r = gate.call(GATE2_ARMS="fairy", **FAIRY)
+    assert r.returncode == 0 and r.stdout.count("submitted") == 2
+    tel = [{"kind": "wave2", "wall_ms_total": 1050, "charged_ms_total": 1000},
+           {"kind": "fairy", "wall_ms_total": 2000, "charged_ms_total": 1900, "nodes_total": 4_000_000}]
+    _finish_all(gate, "fairy", telemetry=tel)
+    r = gate.call(GATE2_ARMS="fairy", **FAIRY)
+    assert "gate2 it1-cand fairy: 8 games, 4 pairs" in r.stdout
+    assert (gate.net / "fairy" / "done").is_file() and (gate.net / "done").is_file()
+    s = json.loads((gate.net / "fairy" / "summary.json").read_text())
+    assert s["opponent"] == "fairy-equal" and s["wall_over_charged"] == {"learner": 1.05, "fairy": round(2 / 1.9, 4)}
+    assert s["pace_unfair"] is False and s["fairy_nps_mean"] == 2_000_000 and "fairy_cpu_s" in s
+    # The same network as a candidate: fairy is done, the equal floor is added and only it is submitted.
+    r = gate.call(GATE2_ARMS="fairy equal", **FAIRY)
+    assert r.returncode == 0, r.stderr
+    assert "arms equal added" in r.stdout and r.stdout.count("submitted") == 2
+    assert all("_equal_p" in j for j in gate.jobs() if j not in {f"g2_g1_{gate.sha[:8]}_fairy_p1",
+                                                                  f"g2_g1_{gate.sha[:8]}_fairy_p2"})
+    config = json.loads((gate.net / "config.json").read_text())
+    assert config["settings"]["arms"] == ["fairy", "equal"] and config["contender_kw"]["equal"]["clock_k"] == 110
+    # A call asking only for done arms returns at once; one asking for the missing arm does not.
+    assert gate.call(GATE2_ARMS="fairy", **FAIRY).stdout == ""
+    _finish_all(gate, "equal")
+    r = gate.call(GATE2_ARMS="fairy equal", **FAIRY)
+    assert "gate2 it1-cand equal: 8 games" in r.stdout and (gate.net / "equal" / "done").is_file()
+    assert gate.call(GATE2_ARMS="fairy equal", **FAIRY).stdout == ""
+
+
+def test_pace_unfair_is_flagged(gate):
+    gate.call(GATE2_ARMS="fairy", **FAIRY)
+    _finish_all(gate, "fairy", telemetry=[{"kind": "wave2", "wall_ms_total": 1300, "charged_ms_total": 1000}])
+    gate.call(GATE2_ARMS="fairy", **FAIRY)
+    s = json.loads((gate.net / "fairy" / "summary.json").read_text())
+    assert s["pace_unfair"] is True and s["wall_over_charged"]["learner"] == 1.3
+
+
+def test_an_arm_is_reused_from_another_run(gate, tmp_path):
+    other = Gate(tmp_path / "other")
+    other.repo, other.root = gate.repo, gate.repo / "runs" / "full" / "league1"
+    (other.root / "gate2").mkdir(parents=True)
+    (other.root / "gate2" / "wave2.json").write_text(json.dumps(HYBRID))
+    (other.root / "launch_settings.txt").write_text(f"run league1  engine {gate.head}  config hybrid\n")
+    other.onnx, other.net, other.q, other.env = gate.onnx, other.root / "gate2" / "nets" / gate.sha[:16], gate.q, gate.env
+    assert other.call(GATE2_ARMS="equal free").returncode == 0
+    _finish_all(other, "equal", parts=4, pairs=50)
+    _finish_all(other, "free", parts=4, pairs=50)
+    assert "free: 400 games" in other.call().stdout and (other.net / "equal" / "done").is_file()
+    before = len(gate.jobs())
+    r = gate.call(GATE2_ARMS="equal", GATE2_REUSE_ROOT="runs/full/league1")
+    assert r.returncode == 0, r.stderr
+    assert "equal: reused from" in r.stdout and len(gate.jobs()) == before
+    s = json.loads((gate.net / "equal" / "summary.json").read_text())
+    assert s["reused_from"] == str(other.net.resolve()) or s["reused_from"].endswith("league1/gate2/nets/" + gate.sha[:16])
+    assert (gate.net / "equal" / "pairs.tsv").read_text() == (other.net / "equal" / "pairs.tsv").read_text()
+    assert not (gate.net / "equal" / "pairs.tsv").is_symlink() and (gate.net / "done").is_file()
+
+
+def test_reuse_refuses_other_settings(gate, tmp_path):
+    other_root = gate.repo / "runs" / "full" / "league1"
+    net = other_root / "gate2" / "nets" / gate.sha[:16]
+    (net / "equal").mkdir(parents=True)
+    cfg = {"sha256": gate.sha, "engine_ref": gate.head, "contender_kw": {"equal": {"clock_k": 110}},
+           "settings": {"games": 400, "parts": 4, "base_ms": 120000, "seed_base": 7000, "opp_sit": "observed",
+                        "equal_k": 110}}
+    (net / "config.json").write_text(json.dumps(cfg))
+    for f in ("summary.json", "pairs.tsv", "done"):
+        (net / "equal" / f).write_text("{}")
+    r = gate.call(DRY_RUN=1, GATE2_ARMS="equal", GATE2_REUSE_ROOT=str(other_root))
+    assert "not reused" in r.stdout and len(_dry(r)) == 4
+
+
+def _old_gate(tmp_path):
+    """The same scratch layout with gate2_match.sh as it was at f10cbc7 (before spec v8)."""
+    old = Gate(tmp_path)
+    text = subprocess.run(["git", "-C", REPO, "show", "f10cbc7:cluster/gate2_match.sh"], capture_output=True,
+                          text=True, check=True).stdout
+    (old.repo / "cluster" / "gate2_match.sh").write_text(text)
+    return old
+
+
+@pytest.mark.parametrize("env", [{"DRY_RUN": 1}, {"DRY_RUN": 1, "SBATCH_DEPENDENCY": "afterok:7"},
+                                 {"DRY_RUN": 1, "GATE2_ARMS": "equal", "GATE2_GAMES": 16, "GATE2_PARTS": 2}, {}])
+def test_league_calls_are_unchanged(tmp_path, env):
+    """Without the fairy arm the script prints, submits and writes what it did at f10cbc7."""
+    new, old = Gate(tmp_path / "new"), _old_gate(tmp_path / "old")
+    rn, ro = new.call(**env), old.call(**env)
+    assert (rn.returncode, ro.returncode) == (0, 0), rn.stderr + ro.stderr
+    norm = lambda text, g: text.replace(str(g.repo.parent), "TMP")  # noqa: E731
+    assert norm(rn.stdout, new) == norm(ro.stdout, old) and norm(rn.stderr, new) == norm(ro.stderr, old)
+    assert norm((new.net / "config.json").read_text(), new) == norm((old.net / "config.json").read_text(), old)
+    assert sorted(new.jobs()) == sorted(old.jobs())
+    if not env:  # the submitted jobs' environments too
+        for name in new.jobs():
+            en, eo = new.env_of(name), old.env_of(name)
+            keys = ("NAME", "ENGINE_REF", "OPPONENT", "CONTENDER_KW", "BASE_MS", "PAIRS", "SEED", "POOL", "WARM_KINDS",
+                    "MEASURE_WARM_MS", "MEASURE_REPEATS", "OPPONENT_KW", "WORKERS", "MEASURE_UNDER_FAIRY")
+            assert {k: norm(en.get(k, ""), new) for k in keys} == {k: norm(eo.get(k, ""), old) for k in keys}
+        # Merged league arms: the same files and stdout, plus the new per-arm done.
+        for g in (new, old):
+            for arm in ("equal", "free"):
+                _finish_all(g, arm, parts=4, pairs=50)
+        rn, ro = new.call(), old.call()
+        assert norm(rn.stdout, new) == norm(ro.stdout, old)
+        for arm in ("equal", "free"):
+            assert (new.net / arm / "pairs.tsv").read_text() == (old.net / arm / "pairs.tsv").read_text()
+            sn = json.loads(norm((new.net / arm / "summary.json").read_text(), new))
+            so = json.loads(norm((old.net / arm / "summary.json").read_text(), old))
+            assert sn == so
+            assert (new.net / arm / "done").is_file() and not (old.net / arm / "done").exists()
+        assert (new.net / "done").is_file() and (old.net / "done").is_file()
+        assert new.call().stdout == old.call().stdout == ""
+
+
+def test_a_v7_net_dir_done_is_still_done(gate):
+    """A net dir merged by the v7 script (net-level done, no per-arm done) returns at once."""
+    old = _old_gate(gate.repo.parent / "v7")
+    assert old.call().returncode == 0
+    for arm in ("equal", "free"):
+        _finish_all(old, arm, parts=4, pairs=50)
+    old.call()
+    assert (old.net / "done").is_file()
+    shutil.copy(os.path.join(REPO, "cluster", "gate2_match.sh"), old.repo / "cluster" / "gate2_match.sh")
+    r = old.call()
+    assert r.returncode == 0 and r.stdout == "" and not (old.net / "equal" / "done").exists()
