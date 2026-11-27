@@ -42,15 +42,30 @@ class Mover:
         return Decision(kind="move", uci=ms[(obs.ply * 7) % len(ms)], think_ms=int(obs.clocks_ms[self.seat] / self.k))
 
     def close(self):
-        pass
+        if self.owner is not None:
+            self.owner.process.release()  # as UpstreamSeat.close: the last seat's close ends the engine
+
+
+class FakeProcess:
+    def __init__(self):
+        self.refs = 2  # one per seat, as the wave 2 team's two seats hold
+
+    def acquire(self):
+        self.refs += 1
+        return self
+
+    def release(self):
+        self.refs -= 1
 
 
 class FakeController:
     def __init__(self, team, log):
         self.team, self.log = team, log
         self.searches = self.wall_ms_total = self.charged_ms_total = 0
+        self.process = FakeProcess()
 
     def finish_record(self, outcome, end, path, decisions=None):
+        assert self.process.refs > 0, "the engine was closed before its records were saved"
         self.log.append((self.team, outcome, end, decisions))
         if end == "discard" or not self.searches:
             return {"records": 0, "path": None}

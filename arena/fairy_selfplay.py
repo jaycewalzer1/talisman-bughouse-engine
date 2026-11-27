@@ -145,6 +145,11 @@ def play_game(spec: dict, factories: dict) -> dict:
     lplayers, ctl = factories["learner"](learner, spec["seed"])
     fplayers = factories["fairy"](opp, spec["seed"] + 1)
     players = {**lplayers, **fplayers}
+    # The simulator closes the players when the game ends; the learner's engine must outlive that until its
+    # records are finished and saved, so this holds one more reference to it.
+    proc = getattr(ctl, "process", None)
+    if proc is not None:
+        proc.acquire()
     try:
         state = BughouseState(spec["base_ms"], 0, fens=spec["fens"], **state_rules("v3"))
         sim = Simulator(state, players, game_id=spec["game_id"], setup="fairy-exploit",
@@ -161,6 +166,8 @@ def play_game(spec: dict, factories: dict) -> dict:
                 p.close()
             except Exception:  # noqa: BLE001 - best effort
                 pass
+        if proc is not None:
+            proc.release()
     wall_s = time.perf_counter() - t0
     f_searches = sum(t["searches"] for t in fts)
     f_wall = sum(t["wall_ms_total"] for t in fts)
