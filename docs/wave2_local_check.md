@@ -757,3 +757,126 @@ plumbing only; this run's promoted network came at it2, so the headed-generator 
 * WP2's item 6 on it2's network and reading hybrid1's self-play value targets are still PACE-side
   (`docs/hoarding_diagnosis.md`).
 * The 8 tar failures are the Mac's bsdtar.
+
+## 13. Exploiter round (spec v8)
+
+The integration check of `docs/custom_engine_spec_v8_exploiters.md` (X1-X3 as built) before the three-arm pilot goes
+to PACE. Engine: `talisman/wave2` at `fe31e74` (X1 `5084a3b`/`dcce34a`, X2 `a1fad1c`, plus the integration's
+`fe31e74`); `cluster/wave2_engine.ref` bumped to it (via `dcce34a`). Main repo: `custom-engine` (X2/X3 plus the fixes
+below). Network: twin-s-clock it13 (`twin-s-clock-it13.onnx`, sha256 `f4ac25e3...`, checkpoint
+`twin-s-clock-it13.pt`) on ONNX Runtime (Core ML EP), and the networks the smoke trained from it. Fairy-Stockfish: the
+submodule `9f778da`, Mac build (`apple-silicon`, clang), **classical evaluation** (no NNUE file in the submodule). The
+Mac was loaded by other agents throughout (load 25-33). Nothing ran on PACE.
+
+The fork checkout was found at a detached `60e94fa` (a checkout at 17:01 by an unknown process, after X1's last
+commit); it was put back on `talisman/wave2` before the build. No test run in this round moved it.
+
+### 13.1 Integration fixes
+
+| Fix | Where | Why |
+|---|---|---|
+| `GATE2_REUSE_ROOT` waits for the other run's queued parts and reuses played-but-unmerged parts | `cluster/gate2_match.sh` (`d8df8f4`), 3 tests in `tests/cluster/test_gate2_match.py` | xit13a's gate may reach the it13 incumbent's equal arm while league1 still plays it (queued parts) or has played it but not merged it (league1 merges only at its own gate2 stage, possibly hours later). Before, both cases fell through to submitting the same 4 parts again (5.3 GPU-h). Now: parts queued there -> wait (submit nothing, call again at the next poll); every part played there -> copy the parts, merge here, `reused_from`; nothing queued and not played (failed, cancelled) -> play it here. Without `GATE2_REUSE_ROOT` nothing changes |
+| Exploit score ranges clipped to [0, 1] | fork `src/hivemind/exploit.py` `own_score` (`fe31e74`), test | the smoke's 2-pair gate printed `[0.26, 1.24]`; `gate2_match.sh` summaries already clip |
+| Fairy stop rule needs the gate's `--gate2-min-pairs` | `cluster/pilot_status.py` (`d428b0a`), test | a few all-win pairs read `[1.000, 1.000]` and set `fairy_stop`, which `launch_exploit_scale.sh` turns into `--fairy-stop` (Fairy's 300 h moved to self-play) on no evidence. Now `fairy_stop` is null below the run's min pairs (wave2_extra, else gate2.done, else 75) |
+| Arm detection without `wave2_extra` | `cluster/league_pilot_status.py`, `cluster/pilot_status.py` (`d428b0a`), test | a run with no launch_settings `wave2_extra` (hand-made local runs) printed every arm as "plain"; the arm now comes from the frozen `league_plan.done` (`exploit.target`, else league). PACE runs always have `wave2_extra`, so this only matters off the launcher |
+| pin | `cluster/wave2_engine.ref` = `fe31e745d226488048a53c3ca41a28830a10ca8f` | contains X1/X2; the launcher readiness check (`src/hivemind/exploit.py` at the pin) and the off-pin test refusals (`test_tune`) pass |
+
+Checked, no change needed: rl-loop passes its whole environment to the gate script (`{**os.environ, ...}`), so the
+`GATE2_REUSE_ROOT` the launcher puts on the xit13a jobs reaches `gate2_match.sh` (X3's open question); league1 and
+xit13a produce the same `wave2.json` (`hivemind.gate2 wave2-json` on both flag sets, `cmp` equal), so the reuse's
+contender-options check matches; the gate script's settings check ignores `arms` (X1's open question); PACE jobs are
+`-n6`, which is exactly `fairy_segment.sh`'s need of 1 x 2 x 2 + 2 cores.
+
+### 13.2 Build and suites
+
+| Check | Result |
+|---|---|
+| Clean build `W2:engine/build-x8` at `dcce34a` (`-G Ninja -DCMAKE_BUILD_TYPE=Release -DHIVEMIND_BACKEND=onnxruntime -DHIVEMIND_USE_CCACHE=OFF`, 4 search workers), `nice`, `-j4` | OK, 52/52 steps (`fe31e74` changes Python only) |
+| C++ `build-x8/tests/hivemind_tests` (full) | 659 tests: 657 passed, 1 skipped (`MateRaceTest.MeasureFrozenRaceOnTheGame`), 1 failed (`SearchBalanceSelfPlay.StateDumpDoesNotChangeTheRunAndReanalyseReproducesIt`, every 4-worker build since 11.x), 60 s. `UciRecord*` (X2's 4) pass |
+| Fork Python `uv run --offline pytest tests` (`dcce34a`) | 449 tests: 440 passed, 9 failed, 1522 s: the 8 bsdtar `--compare` (6 `tests/data/test_archive.py`, 2 `tests/test_cli_rl_loop.py`) and `test_rl_loop_search_balance.py::test_a_challenger_plan_runs_end_to_end`, all failing the same way at `60e94fa` (12.6, X1). After `fe31e74`: `test_exploit.py` + `test_rl_loop_exploit.py` 53 passed |
+| Main `arena/tests tests/cluster` (pin `dcce34a`) | 603 passed, 1 skipped, 0 failed, 1283 s (the 11 exploit-pilot tests that skipped with the pin at `60e94fa` run now; `test_tune` passes again with the fork at the pin). After the fixes and the `fe31e74` pin: `test_tune`, `test_launch_switch`, `test_exploit_pilot`, `test_league_pilot`, `test_gate2_match`, `test_pilot_status` 93 passed; `test_exploit_scale` 8 passed |
+| Main `arena/tests_phase1` | 105 passed |
+| `cluster/build_fairy.sh` on the Mac (real run) | PASS: `apple-silicon` clang, CECP lists `variant bughouse`, bench 483,265 nps, `build_check.json` written. The objects were already up to date from the 2026-10-18 NOTES.md build, so make compiled nothing; the PACE build compiles from scratch |
+
+### 13.3 Exploiter smoke on the Mac (three arms, rl-loop end to end, gate through the fake Slurm)
+
+`runs/smoke_x8/{league1,xit13a,xfairya}` (git-ignored), run one after another with one shared fake Slurm queue.
+rl-loop from the fork's `.venv`, engine `build-x8/hivemind` (self-play, reanalyse, 100 ms match) and `build-x8/
+hivemind.bin` (arena, Fairy segments); common flags `--wave2 --durative-tree false --sit-gate true --hybrid --base-mix
+20000:1`, `--val-games 2 --parallel-games 2 --batch-size 64 --match-games 2 --match-movetime 100`, gate `--gate2
+--gate2-games 4 --gate2-parts 1 --gate2-base-ms 15000 --gate2-min-pairs 2`, 2 iterations each. Per arm: league1 as
+12.4 (`--pace --pace-nodes 32:96 --league --think-labels ... --think-policy --think-weight 0.1`, 8 games of 2);
+xit13a `--exploit it13`, 4 games of 2, `GATE2_REUSE_ROOT=runs/smoke_x8/league1`; xfairya `--exploit fairy
+--exploit-fairy-base-ms 15000` (threads 2, workers 1), 4 games of 2. The gate wrapper calls the real
+`gate2_match.sh`, then plays each queued `g2_` job with `eval.sbatch`'s `arena.pool run` line and the job's saved
+environment (warm measurement shortened to 500 ms x 2 repeats; `modules.sh`, `warm_engine.py` and `engine_parity.py`
+are PACE-only and skipped). Wall times: league1 44 min, xit13a 19 min, xfairya 23 min.
+
+| Arm | it1 | it2 |
+|---|---|---|
+| league1 | v7 path unchanged: 4 segments (self 2, fixed:k80, fixed:k110), labels 386 of 792, 19 steps; gate2 equal 1.000 / free 1.000 vs incumbent 1.000 / 1.000: **promoted** | gate2 equal 1.000, free 0.750 (d sum -0.25): **not promoted** |
+| xit13a self-play | plan `exploit it13 at k110 x2, self 0`; engine args `--pace-k-min 110 --pace-k-max 110 --pace-ref-k 110 --pace-min-nodes 200 --pace-max-nodes 3200 --opponent-model <it13 copy> --opponent-k 110`. seg00 105 records of 212 game moves, seg01 160 of 292; learner 2-0-2 | seg00 160 of 252, seg01 100 of 198; learner 0-0-4 |
+| xit13a floor | `match_floor` = `match_generator` (`same_as: generator`): 0.000 (0-2) | same_as generator again (it1 not promoted, so the generator is still it13): 0.500 |
+| xit13a gate | candidate equal 1.000 [1.000, 1.000]; incumbent it13's equal arm **reused from league1** (no games played); d 0: floor fail -> **not promoted** (`beats_target` true on 2 pairs) | candidate 0.750; d -0.25: gain below 0 -> **not promoted** |
+| xfairya self-play | plan `exploit fairy at k110 x2`; `fairy_segment.sh` external segments: 99 + 121 records = kept searches (29 + 34 re-looks dropped) = marker positions; learner 4-0-0; `chunk_problem` clean on every chunk | 113 + 87 records = kept; learner 4-0-0 (generator = it1's network) |
+| xfairya gate | candidate `fairy` 1.000 and `equal` (floor) 1.000; incumbent it13 `fairy` 1.000; d 0, floor passes: **promoted** | candidate fairy 1.000, floor equal 0.750; incumbent = it1's network, its fairy arm **cached** from it1 (no games): **promoted** |
+
+Pace evidence vs Fairy (all games, 15 s base, k 110, Fairy 2 threads per seat, hash 256 MB):
+
+| Where | our wall/charged | Fairy wall/charged | Fairy nps | our ms/node (load-true) |
+|---|---|---|---|---|
+| segments it1 (seg00, seg01) | 1.84, 1.42 | 1.27, 1.30 | 0.88 M, 0.96 M | 0.121 |
+| segments it2 | 1.30, 1.50 | 1.28, 1.26 | 1.19 M, 1.10 M | 0.160 |
+| gate fairy arm: it13 / it1 cand. / it2 cand. | 1.87 / 1.33 / 1.14 | 1.27 / 1.27 / 1.16 | 1.15 M / 0.96 M / 1.80 M | 0.102 / 0.164 / 0.161 |
+
+**Every Fairy row is `pace_unfair`** (our side outside [0.9, 1.1]): our searches ran 14-87% longer in real time than
+they were charged, i.e. our side got more compute than Fairy, at machine load 25-33. X2's quieter smoke read 1.28. The
+first PACE gate parts decide whether this is load (likely: the measured ms/node itself moved 0.10 -> 0.16 between
+runs) or a systematic undercharge to fix before reading any Fairy score. Fairy's own ratio above 1 is the `?`
+latency, uncharged by design. Most games ended `sitoff_adjudicated` (a few checkmate, flag).
+
+Also checked on the smoke's files:
+
+* `stages/gate2.done` of both exploit runs: v7 keys plus `exploit` (`target_name`, `target_arm`, both networks'
+  score/range/pairs, `d`, `se`, `complete`, `drop`, `floor` with kind `match_100ms` + `same_as` or `arm:equal` +
+  pairs, `beats_target`); `promote.done` carries the `exploit` summary; settings carry `arms_by_role` and the Fairy env.
+* xfairya: the candidate's net dir holds `fairy/` and `equal/`, the incumbent's `fairy/` only, each with its own
+  `done`; `settings.json` `arms` `["fairy", "equal"]` accepted by the gate script.
+* `cluster/pilot_status.py runs/smoke_x8/{league1,xit13a,xfairya}` prints each arm's two scores per iteration with
+  ranges (league: equal and free; it13: target vs upstream-it13 and floor 100 ms "same as generator"; Fairy: target vs
+  Fairy-Stockfish and floor equal), d/SE, `beats_target`, `pace unfair True` for Fairy, the learner's self-play score
+  vs the target, decisions, GPU-hours "n/a off-cluster" and the Fairy stop rule. (Before `d428b0a` it printed all three
+  as plain arms; see 13.1.) The stop rule reads "STOP" on the smoke because its own min pairs is 2.
+* `gpu_budget.py --split it13=1200,fairy=300,reserve=30 --spendable 6756`: caps 1200 / 300 / 5226, 70 / 15 / 174
+  iterations at 17 / 19 / 30, reserve 30 kept. Without `--spendable` it calls `pace-quota` (PACE only), as before.
+
+### 13.4 Cluster dry run (fake Slurm)
+
+`DRY_RUN=1 BUILD=1 bash cluster/launch_exploit_pilot.sh` (pin `fe31e74`): cost table and **caps 155**; league1 via
+the unchanged league launcher (`GPU_HOURS=75 FAIRY_BUILD=1`): build `lb_league1` = `build.sh && build_sp1.sh && bash
+cluster/build_fairy.sh`, think check after it, chain, watchdog, the incumbent's 8 equal/free parts after the build;
+xit13a: `--exploit it13 --gate2 --gate2-games 400 --gate2-min-pairs 150`, chain `afterok:<build>,singleton`,
+`pilot_jobs.tsv` build row, incumbent left to rl-loop's gate (reused from league1); xfairya: `--exploit fairy --gate2
+--gate2-games 200 --gate2-parts 2 --gate2-min-pairs 75`, the incumbent's 2 `fairy` parts after the build. Exit 0, no
+files left under `runs/`.
+
+### 13.5 Not done or still open
+
+* Nothing on PACE. Before `BUILD=1 bash cluster/launch_exploit_pilot.sh` there: push `talisman/wave2` (`fe31e74`) and
+  `custom-engine`. Nothing was pushed here.
+* `pace_unfair` on every Fairy row (13.3): read the first PACE fairy-arm parts' `wall_over_charged` before any Fairy
+  score; if our side stays above 1.1 on an idle-ish node the charge needs fixing (an undercharge favours us).
+* The off-mode self-play identity after X2's helper move is still **not shown**: X2's one-worker comparison differed
+  in root Q / visits on 8-12 records and the unchanged baseline differed from itself at load 20-65. It needs a quiet
+  machine, as do `wave2_parity.sh`, `wave2_game_parity.sh`, `hybrid_parity.sh` (12.3). Not rerun here.
+* The smoke's counts (2 pairs per arm, 2-game floors) show the plumbing, both decisions and the reuse/cache paths, not
+  strength. The it13 arm's promoted path was not exercised in the smoke (both iterations not promoted); the unit tests
+  cover it.
+* `build_fairy.sh` runs `git submodule update --init` inside the build job; on a compute node without network this
+  works only if the PACE clone already has the submodule at `9f778da`. Its `build_check.json` makes the submodule show
+  as modified (untracked) in `git status`.
+* Spec 3.1's known gap stays: the it13 arm trains against it13 inside our engine, the headline is upstream-it13.
+* From it2 on, `match_floor` repeats the fixed-baseline match (same seed and settings), about 1.2 GPU-h per iteration
+  (X1's note); left as is.
+* As before: the 4-worker `SearchBalanceSelfPlay` failure, the 8 bsdtar failures and the search-balance end-to-end
+  test (older than this round).
