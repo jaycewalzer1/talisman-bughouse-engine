@@ -12,5 +12,6 @@ for f in "$Q"/*.state; do
   [[ ",$states," == *",$st,"* ]] || continue
   [ -z "$names" ] || [[ ",$names," == *",$nm,"* ]] || continue
   [ -z "$ids" ] || [[ ",$ids," == *",$n,"* ]] || continue
-  out="$fmt"; out="${out//%i/$n}"; out="${out//%j/$nm}"; out="${out//%T/$st}"; echo "$out"
+  rs=None; [ -f "$Q/$n.reason" ] && rs=$(cat "$Q/$n.reason")  # %r: a test may write <id>.reason
+  out="$fmt"; out="${out//%i/$n}"; out="${out//%j/$nm}"; out="${out//%T/$st}"; out="${out//%r/$rs}"; echo "$out"
 done

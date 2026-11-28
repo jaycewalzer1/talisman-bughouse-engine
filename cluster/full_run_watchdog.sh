@@ -153,6 +153,9 @@ if [ -n "$GPU_HOURS" ]; then
 else
   say "watching full_$RUN (monitor $MONITOR, anchors ${ANCHORS:-off})"
 fi
+# A job the chain waits on (afterok) that ended in any of these leaves the chain PENDING forever (review finding 6:
+# CANCELLED, NODE_FAIL, BOOT_FAIL, DEADLINE, PREEMPTED too, not only FAILED / OUT_OF_MEMORY / TIMEOUT).
+DEP_BAD='FAILED|OUT_OF_ME|TIMEOUT|CANCELLED|NODE_FAIL|BOOT_FAIL|DEADLINE|PREEMPTED'
 start=$SECONDS
 while :; do
   monitor_pass
@@ -170,7 +173,7 @@ while :; do
     # The league pilot's build and think check: the chain waits on them (afterok), so after a failure it stays
     # PENDING (DependencyNeverSatisfied) and the queue never empties; a run without them finds nothing here.
     pbad=$(sacct -n -X -u "$USER" -S "$SINCE" --name "lb_$RUN,tg_$RUN" -o JobID,JobName,State \
-             | grep -E 'FAILED|OUT_OF_ME|TIMEOUT' | head -1)
+             | grep -E "$DEP_BAD" | head -1)
     if [ -n "$pbad" ]; then cancel "the pilot's build or think check failed: $pbad"; break; fi
     # Jobs listed by id in RUN_ROOT/pilot_jobs.tsv (build, think_check rows; spec v8 7.4): an exploit run's chain waits
     # on the league run's build (lb_<LEAGUE_RUN>, another name). Only ids in the file are queried, so a run without it
@@ -178,9 +181,12 @@ while :; do
     xids=$(awk -F'\t' '($1 == "build" || $1 == "think_check") && $2 ~ /^[0-9]+$/ { print $2 }' "$ROOT/pilot_jobs.tsv" \
              2>/dev/null | sort -u | paste -sd, - || true)
     if [ -n "$xids" ]; then
-      xbad=$(sacct -n -X -S "$SINCE" -j "$xids" -o JobID,JobName,State | grep -E 'FAILED|OUT_OF_ME|TIMEOUT' | head -1)
+      xbad=$(sacct -n -X -S "$SINCE" -j "$xids" -o JobID,JobName,State | grep -E "$DEP_BAD" | head -1)
       if [ -n "$xbad" ]; then cancel "a job this run waits on (pilot_jobs.tsv) failed: $xbad"; break; fi
     fi
+    # Whatever the dependency (one sacct missed, an id not in the file): Slurm's own verdict on the chain.
+    never=$(squeue -h -u "$USER" -n "full_$RUN" -o "%i %r" 2>/dev/null | grep -m1 DependencyNeverSatisfied || true)
+    if [ -n "$never" ]; then cancel "the chain can never start (DependencyNeverSatisfied): $never"; break; fi
     wbad=$(sacct -n -X -u "$USER" -S "$SINCE" --name "sp_$RUN" -o JobID,State | grep -cE 'FAILED|OUT_OF_ME' || true)
     if [ "$wbad" -ge 3 ]; then cancel "$wbad self-play workers failed"; break; fi
     tsv="$ROOT/results.tsv"

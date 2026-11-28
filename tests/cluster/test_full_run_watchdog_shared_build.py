@@ -14,7 +14,7 @@ FAKE = os.path.join(REPO, "tests", "cluster", "fake_slurm")
 WATCHDOG = os.path.join(REPO, "cluster", "full_run_watchdog.sh")
 
 
-def run(tmp, build_state, tsv=True, extra_rows=""):
+def run(tmp, build_state, tsv=True, extra_rows="", reason=None):
     q = tmp / "q"
     q.mkdir()
     env = {**os.environ, "FAKE_SLURM_Q": str(q), "USER": os.environ.get("USER", "me")}
@@ -27,6 +27,8 @@ def run(tmp, build_state, tsv=True, extra_rows=""):
                                   text=True, check=True).stdout.strip()
     b = ids["lb_league1"]
     (q / f"{b}.state").write_text(build_state + "\n")
+    if reason:
+        (q / f"{ids['full_xit13a']}.reason").write_text(reason + "\n")
     sbin = tmp / "sacct_bin"
     sbin.mkdir()
     # sacct -j <ids>: one row per listed id with its state; every --name query: nothing (other names)
@@ -49,7 +51,8 @@ exit 0
     return r, (root / "watchdog.log").read_text(), states, calls, b
 
 
-@pytest.mark.parametrize("state", ["FAILED", "TIMEOUT", "OUT_OF_MEMORY"])
+@pytest.mark.parametrize("state", ["FAILED", "TIMEOUT", "OUT_OF_MEMORY", "CANCELLED", "NODE_FAIL", "BOOT_FAIL",
+                                   "CANCELLED by 12345"])
 def test_a_failed_shared_build_cancels_the_exploit_run(tmp_path, state):
     r, log, states, calls, b = run(tmp_path, state)
     assert r.returncode == 0, r.stderr
@@ -79,3 +82,11 @@ def test_think_check_rows_count_and_junk_rows_are_ignored(tmp_path):
     r, log, states, calls, b = run(tmp_path, "COMPLETED", extra_rows="think_check\t\nnote\tsomething\nbuild\tdry123\n")
     assert r.returncode == 0, r.stderr
     assert "CANCEL" not in log and f"-j {b} " in calls and "dry123" not in calls
+
+
+def test_dependency_never_satisfied_cancels_whatever_the_dependency(tmp_path):
+    # review finding 6: Slurm's own verdict on the chain, for a dependency the id check does not see
+    r, log, states, calls, b = run(tmp_path, "COMPLETED", tsv=False, reason="DependencyNeverSatisfied")
+    assert r.returncode == 0, r.stderr
+    assert "the chain can never start (DependencyNeverSatisfied)" in log
+    assert states["full_xit13a"] == "CANCELLED" and states["full_league1"] == "PENDING"
