@@ -95,6 +95,25 @@ Reading:
   fix, and the 4-0 here must not be read as a result.
 * 4 games say nothing about strength. The first real number is the incumbent's `fairy` gate arm (100 pairs at 60 s).
 
+## Engine checks (fork `a1fad1c`)
+
+* `W2:engine/build-x2` (Ninja, Release, ONNX Runtime, 4 search workers), `nice`, `-j4`: `hivemind_tests` 659 tests,
+  657 passed, 1 skipped (`MateRaceTest.MeasureFrozenRaceOnTheGame`), 1 failed
+  (`SearchBalanceSelfPlay.StateDumpDoesNotChangeTheRunAndReanalyseReproducesIt`, which fails in every 4-worker build
+  since before v7, `docs/wave2_local_check.md` 12.2). The 4 new tests (`UciRecord.*`, `RootRecord.*`) pass: 3 it13
+  searches recorded, 2 kept, saved, read back by `distill::read_chunk` and by the fork's Python `read_chunk` /
+  `chunk_problem` (clean); planes equal self-play's encoding of the same root; outcome, WDL, moves-left per `record
+  game`; resigned -> moves-left unknown; discard writes nothing; option off -> no record and no new output.
+* **Off-mode self-play identity after the helper move: not shown on this machine.** Both one-worker builds (`60e94fa`
+  from `git archive`, and `a1fad1c` in `build-x2-1w`), it13, hybrid flags, base mix 60/120 s, seat move times, 4 games,
+  50 nodes, seed 4242, state dump on. Base vs mine: `games.pgn` and every `selfplay game` line identical; in the HDST
+  chunk (383 records each) planes, WDL, moves-left, ply, outcome and policy indices identical in every record, root Q
+  different in 12 records and visit distributions in 8 (one `seat_clocks.tsv` row: 60 vs 58 visits). The control,
+  **the unchanged `60e94fa` binary run twice**, differed from itself more (its `games.pgn` too): at load 20-65 the
+  searches are not reproducible run to run (wall-clock backstops in the probes), so this check cannot separate code
+  from load here. The moved code only builds records from a finished search; it does not touch the search. Rerun on a
+  quiet machine (as `wave2_local_check.md` 12.3 asks for the parity scripts) before calling it byte-identical.
+
 ## Where it lives
 
 | Piece | File |
