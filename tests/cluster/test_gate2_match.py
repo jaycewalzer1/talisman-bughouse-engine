@@ -400,6 +400,57 @@ def test_reuse_refuses_other_settings(gate, tmp_path):
     assert "not reused" in r.stdout and len(_dry(r)) == 4
 
 
+def _league_run(gate, tmp_path):
+    """A second run (league1) in the same scratch repo and fake queue, gating the same network."""
+    other = Gate(tmp_path / "other")
+    other.repo, other.root = gate.repo, gate.repo / "runs" / "full" / "league1"
+    (other.root / "gate2").mkdir(parents=True)
+    (other.root / "gate2" / "wave2.json").write_text(json.dumps(HYBRID))
+    (other.root / "launch_settings.txt").write_text(f"run league1  engine {gate.head}  config hybrid\n")
+    other.onnx, other.net, other.q, other.env = gate.onnx, other.root / "gate2" / "nets" / gate.sha[:16], gate.q, gate.env
+    assert other.call(GATE2_ARMS="equal free").returncode == 0
+    return other
+
+
+def test_reuse_waits_while_the_other_run_plays_the_arm(gate, tmp_path):
+    # Integration (v8 pilot): the it13 exploiter's gate reaches the incumbent's equal arm while league1 still plays
+    # it; it waits for those parts instead of playing the arm a second time.
+    other = _league_run(gate, tmp_path)
+    before = len(gate.jobs())
+    r = gate.call(GATE2_ARMS="equal", GATE2_REUSE_ROOT="runs/full/league1")
+    assert r.returncode == 0, r.stderr
+    assert "equal: waiting for" in r.stdout and len(gate.jobs()) == before
+    assert not (gate.net / "equal" / "done").exists() and not (gate.net / "done").exists()
+    # The other run's parts are played but not merged there yet (its own gate has not come round): copied, merged here.
+    _finish_all(other, "equal", parts=4, pairs=50)
+    r = gate.call(GATE2_ARMS="equal", GATE2_REUSE_ROOT="runs/full/league1")
+    assert r.returncode == 0, r.stderr
+    assert "equal: reused from" in r.stdout and "parts copied" in r.stdout and len(gate.jobs()) == before
+    s = json.loads((gate.net / "equal" / "summary.json").read_text())
+    assert s["pairs"] == 200 and s["score"] == 1.0 and s["reused_from"].endswith("league1/gate2/nets/" + gate.sha[:16])
+    assert (gate.net / "equal" / "done").is_file() and (gate.net / "done").is_file()
+    assert not (other.net / "equal" / "summary.json").exists()  # the other run's dir is not touched
+
+
+def test_reuse_plays_the_arm_when_the_other_run_has_nothing_queued(gate, tmp_path):
+    other = _league_run(gate, tmp_path)
+    for name in os.listdir(gate.q):  # the other run's parts left the queue without results (failed, cancelled)
+        if name.endswith(".state"):
+            (gate.q / name).write_text("FAILED\n")
+    before = len(gate.jobs())
+    r = gate.call(GATE2_ARMS="equal", GATE2_REUSE_ROOT="runs/full/league1")
+    assert r.returncode == 0, r.stderr
+    assert "waiting" not in r.stdout and len(gate.jobs()) == before + 4
+    assert not (other.net / "equal" / "summary.json").exists()
+
+
+def test_no_reuse_root_never_waits(gate, tmp_path):
+    _league_run(gate, tmp_path)
+    before = len(gate.jobs())
+    r = gate.call(GATE2_ARMS="equal")
+    assert "waiting" not in r.stdout and len(gate.jobs()) == before + 4
+
+
 def _old_gate(tmp_path):
     """The same scratch layout with gate2_match.sh as it was at f10cbc7 (before spec v8)."""
     old = Gate(tmp_path)

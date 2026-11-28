@@ -339,13 +339,23 @@ FAIRY_W2=(POOL=arena/pools/wave2_fairy.json SETUP=pool OPENINGS=bughouse RULES=v
           "WARM_KINDS=wave2" "MEASURE_WARM_MS=${MEASURE_WARM_MS:-3000}" "MEASURE_REPEATS=${MEASURE_REPEATS:-10}"
           "WORKERS=$FAIRY_WORKERS" "MEASURE_UNDER_FAIRY=$FAIRY_THREADS" "FAIRY_RESERVED_THREADS=$FAIRY_THREADS")
 reuse_arm() {  # $1 arm: copy it from a GATE2_REUSE_ROOT run with the same settings, options and engine code
+  # (0 copied, 1 nothing to reuse, 2 the other run is still playing it: wait, submit nothing)
   local root other
   [ -n "${GATE2_REUSE_ROOT:-}" ] || return 1
   for root in ${GATE2_REUSE_ROOT//,/ }; do
     case "$root" in /*) ;; *) root="$REPO/$root" ;; esac
     other="$root/gate2/nets/${SHA:0:16}"
-    [ -e "$other/$1/done" ] && [ -f "$other/$1/summary.json" ] && [ -f "$other/$1/pairs.tsv" ] || continue
+    [ -f "$other/config.json" ] || continue
     [ "$(cd "$other" && pwd -P)" = "$(cd "$OUT" && pwd -P)" ] && continue
+    local finished=1 k
+    [ -e "$other/$1/done" ] && [ -f "$other/$1/summary.json" ] && [ -f "$other/$1/pairs.tsv" ] || finished=0
+    # Not merged there yet (that run's gate merges when it gets there): every part played -> copy the parts and merge
+    # them here; parts still queued or running there -> wait; neither -> this run plays the arm itself.
+    if [ "$finished" = 0 ]; then
+      finished=parts
+      for k in $(seq "$PARTS"); do [ -f "$other/$1/part$k/summary.json" ] || finished=0; done
+    fi
+    if [ "$finished" = 0 ] && ! grep -q "^g2_$(basename "$root")_${SHA:0:8}_$1_p[0-9]*\$" <<<"$queued"; then continue; fi
     oref=$($PY -c 'import json, sys; print(json.load(open(sys.argv[1]))["engine_ref"])' "$other/config.json" 2>/dev/null) || continue
     if [ "$oref" != "$have" ] && ! git -C "$W2_DIR" diff --quiet "$oref" "$have" -- engine 2>/dev/null; then
       echo "gate2 $LABEL $1: not reused from $other (engine $oref differs)"; continue
@@ -362,6 +372,27 @@ sys.exit(0 if same else 1)
 EOF
     then
       echo "gate2 $LABEL $1: not reused from $other (other settings or options)"; continue
+    fi
+    if [ "$finished" = 0 ]; then
+      echo "gate2 $LABEL $1: waiting for $other (its parts are queued; reused once they are played)"
+      return 2
+    fi
+    if [ "$finished" = parts ]; then
+      mkdir -p "$OUT/$1"
+      for k in $(seq "$PARTS"); do
+        rm -rf "$OUT/$1/part$k.tmp"; cp -R "$other/$1/part$k" "$OUT/$1/part$k.tmp"
+        rm -rf "$OUT/$1/part$k"; mv "$OUT/$1/part$k.tmp" "$OUT/$1/part$k"
+      done
+      merge "$OUT/$1" || return 1
+      $PY - "$OUT/$1/summary.json" "$other" <<'EOF'
+import json, os, sys
+s = json.load(open(sys.argv[1]))
+s["reused_from"] = sys.argv[2]
+json.dump(s, open(sys.argv[1] + ".tmp", "w"), indent=1)
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
+EOF
+      echo "gate2 $LABEL $1: reused from $other (its $PARTS played parts copied and merged here)"
+      return 0
     fi
     mkdir -p "$OUT/$1"
     $PY - "$other/$1/summary.json" "$OUT/$1/summary.json" "$other" <<'EOF'
@@ -393,7 +424,9 @@ while IFS=$'\t' read -r arm ckw ref okw; do
     [ -e "$adir/done" ] || date +%FT%T > "$adir/done"  # merged by a v7 call: mark the arm done too
     continue
   fi
-  reuse_arm "$arm" && continue
+  reused=0; reuse_arm "$arm" || reused=$?
+  [ "$reused" = 0 ] && continue
+  [ "$reused" = 2 ] && { all_done=0; continue; }
   parts_done=1
   for k in $(seq "$PARTS"); do
     dir="$adir/part$k"
