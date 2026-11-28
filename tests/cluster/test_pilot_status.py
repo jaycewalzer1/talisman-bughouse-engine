@@ -168,15 +168,45 @@ def test_text_and_gpu_hours_with_sacct(tmp_path):
     assert "floor 100 ms vs it13: 0.530 (same as generator) pass at 0.400" in text
     assert "target vs Fairy-Stockfish (fairy arm): 0.930 [0.890, 0.970] 100 pairs" in text
     assert "floor equal vs upstream-it13: 0.470" in text and "pace unfair True" in text
-    assert "Fairy stop rule (baseline lower bound >= 0.97): continue" in text
+    assert "Fairy stop rule (baseline Wilson lower bound 0.851 >= 0.97): continue" in text
+    assert "Fairy arm opponent: Fairy-Stockfish " in text and "2 threads per seat" in text
     assert "total GPU-hours: 18.0 of caps 155" in text
 
 
 def test_fairy_stop_rule_flag(tmp_path):
-    fairy_run(tmp_path, baseline=(0.99, 0.01))
+    # Wilson over 200 games: 100 all-win pairs read 0.981 and stop the arm; 0.99 (two games lost) reads 0.964 and
+    # does not, where the normal range over pairs said [0.98, 1.0] (review finding 4)
+    fairy_run(tmp_path, baseline=(1.0, 0.0))
     p = json.loads(run(["--json", "--no-decide", str(tmp_path / "xfairya")]).stdout)
     (a,) = p["arms"]
-    assert a["fairy_stop"] is True
+    assert a["fairy_stop"] is True and a["fairy_stop_lower"] == pytest.approx(0.9811, abs=1e-4)
+    near = tmp_path / "near"
+    near.mkdir()
+    fairy_run(near, baseline=(0.99, 0.01))
+    (b,) = json.loads(run(["--json", "--no-decide", str(near / "xfairya")]).stdout)["arms"]
+    assert b["fairy_stop"] is False and b["fairy_stop_lower"] == pytest.approx(0.9643, abs=1e-3)
+
+
+def test_pace_unfair_candidate_arm_holds_the_headline(tmp_path):
+    root = fairy_run(tmp_path)
+    path = root / "gate2" / "nets" / CAND / "fairy" / "summary.json"
+    s = json.loads(path.read_text())
+    s.update({"pace_unfair": True, "wall_over_charged": {"learner": 1.28, "fairy": 0.97}})
+    path.write_text(json.dumps(s))
+    r = run(["--json", "--no-decide", str(root)])
+    (a,) = json.loads(r.stdout)["arms"]
+    (row,) = a["rows"]
+    assert row["beats_target"] is False and row["headline_held"] == "pace_unfair" and row["pace_unfair"] is True
+    assert "headline held: pace_unfair" in run(["--no-decide", str(root)]).stdout
+
+
+def test_wilson_lower():
+    from importlib import util
+    spec = util.spec_from_file_location("ps", STATUS)
+    ps = util.module_from_spec(spec)
+    spec.loader.exec_module(ps)
+    assert ps.wilson_lower(1.0, 150) == pytest.approx(150 / (150 + 1.959964 ** 2))
+    assert ps.wilson_lower(0.5, 0) is None and ps.wilson_lower(0.0, 10) == 0.0
 
 
 def test_missing_runs_and_missing_decide_are_graceful(tmp_path):
@@ -285,3 +315,13 @@ def test_arm_from_the_frozen_plan_without_launch_settings(tmp_path):
             write(st / "league_plan.done", plan)
     p = json.loads(run(["--json", "--no-decide", *(str(tmp_path / n) for n in ("x1", "x2", "l1", "p1"))]).stdout)
     assert [a["arm"] for a in p["arms"]] == ["it13", "fairy", "league", "plain"]
+
+
+def test_provisional_decide_gets_the_run_gate_flags():
+    from importlib import util
+    spec = util.spec_from_file_location("lps_flags", LEAGUE_STATUS)
+    lps = util.module_from_spec(spec)
+    spec.loader.exec_module(lps)
+    st = {"wave2_extra": "--hybrid --exploit fairy --gate2-min-pairs 75 --exploit-floor 0.45 --exploit-min-gain 0.01 "
+                         "--exploit-promote-z 1.0"}
+    assert lps.gate_flags(st) == ["--min-pairs", "75", "--floor", "0.45", "--min-gain", "0.01", "--promote-z", "1.0"]

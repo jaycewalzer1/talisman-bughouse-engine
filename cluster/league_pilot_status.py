@@ -252,12 +252,12 @@ def provisional_decision(cand: str, inc: str) -> dict | None:
 
 
 def gate_flags(st: dict) -> list[str]:
-    """--min-pairs / --floor for hivemind.exploit decide from the run's rl-loop flags (--gate2-min-pairs,
-    --exploit-floor), so a provisional decision uses the run's own settings (Fairy arm: 75 pairs)."""
+    """--min-pairs / --floor / --min-gain / --promote-z for hivemind.exploit decide from the run's rl-loop flags
+    (--gate2-min-pairs, --exploit-floor, --exploit-min-gain, --exploit-promote-z), so a provisional decision uses the run's own settings (Fairy arm: 75 pairs)."""
     extra = (st.get("wave2_extra") or "").split()
     out = []
     for flag, opt in (("--gate2-min-pairs", "--min-pairs"), ("--exploit-floor", "--floor"),
-                      ("--exploit-min-gain", "--min-gain")):
+                      ("--exploit-min-gain", "--min-gain"), ("--exploit-promote-z", "--promote-z")):
         if flag in extra and extra.index(flag) + 1 < len(extra):
             out += [opt, extra[extra.index(flag) + 1]]
     return out

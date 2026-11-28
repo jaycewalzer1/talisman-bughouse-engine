@@ -10,10 +10,10 @@ Per arm (one RUN each) and iteration, the TWO scores with their 95% ranges:
   it13    target: the equal arm vs upstream-it13 (the headline); floor: the 100 ms match vs the fixed it13
           (stages/match_floor.done, pass at >= 0.40)
   fairy   target: the fairy arm vs Fairy-Stockfish at equal pace; floor: the candidate's equal arm vs upstream-it13
-plus the incumbent's target score (at it1 the baseline it13: the Fairy stop rule reads its lower bound, >= 0.97 stops
-the Fairy arm), the decision and reason (final from stages/gate2.done, else provisional via `python -m hivemind.exploit
+plus the incumbent's target score (at it1 the baseline it13: the Fairy stop rule reads its Wilson lower bound over
+its games, >= 0.97 stops the Fairy arm), the gain's lower bound d - z SE the promotion needs, the decision and reason (final from stages/gate2.done, else provisional via `python -m hivemind.exploit
 decide` / `hivemind.gate2 decide`; none when they are missing), beats_target (lower 95% bound of the candidate's
-target score > 0.5), pace_unfair (our side's wall over charged outside [0.9, 1.1] in a gate arm or an external
+target score > 0.5, held back (False, "headline held") when the candidate's target arm is pace_unfair), pace_unfair (our side's wall over charged outside [0.9, 1.1] in a gate arm or an external
 segment), the self-play learner's score vs the target, and GPU-hours used vs cap per arm and in total (sacct, else
 "n/a off-cluster"), with the GPU-hours per finished iteration (what `cluster/gpu_budget.py --costs-from` reads).
 An exploiter's headline is "beats <target> at equal pace", not general strength.
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -35,6 +36,32 @@ FLOOR = 0.40
 FAIRY_STOP_LOWER = 0.97
 FAIRY_STOP_MIN_PAIRS = 75  # spec v8: the Fairy arm's --gate2-min-pairs (100 pairs played)
 TARGET_NAME = {"league": "upstream-it13", "it13": "upstream-it13", "fairy": "Fairy-Stockfish"}
+# Review finding 11: what "Fairy-Stockfish" is in these games (the submodule has no bughouse NNUE network).
+FAIRY_DESC = "Fairy-Stockfish {commit}, {eval}, 2 threads per seat, equal maximum think time per move (k 110)"
+Z95 = 1.959964
+
+
+def wilson_lower(p: float, n: int, z: float = Z95) -> float | None:
+    """The Wilson score lower bound of a proportion p over n trials (review finding 4: the normal range over pairs
+    reads [1, 1] for a few all-win pairs and is too optimistic near 1)."""
+    if not n or p is None:
+        return None
+    p = min(max(float(p), 0.0), 1.0)
+    z2 = z * z
+    centre = p + z2 / (2 * n)
+    half = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n))
+    return max(0.0, (centre - half) / (1 + z2 / n))
+
+
+def fairy_desc() -> str:
+    """FAIRY_DESC filled from third_party/Fairy-Stockfish/src/build_check.json when there."""
+    try:
+        with open(os.path.join(REPO, "third_party", "Fairy-Stockfish", "src", "build_check.json")) as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        c = {}
+    return FAIRY_DESC.format(commit=str(c.get("commit") or "")[:7] or "(build_check.json missing)",
+                             eval=f"NNUE {c['nnue']}" if c.get("nnue") else "classical eval")
 
 
 def resolve(run: str, runs_dir: str) -> str:
@@ -119,6 +146,7 @@ def row(arm: str, it: dict) -> dict:
         out["score2"]["threshold"] = thr
         out["score2"]["pass"] = fl.get("pass") if "pass" in fl else (None if s2 is None else s2 >= thr)
         out["d"], out["se"] = t.get("d"), t.get("se")
+        out["d_low"], out["promote_z"] = t.get("d_low"), t.get("promote_z")
         out["complete"], out["drop"] = t.get("complete"), t.get("drop")
         learner = (it["selfplay"].get("exploit") or {}).get("learner_score")
     out["incumbent_target"] = inc
@@ -129,7 +157,17 @@ def row(arm: str, it: dict) -> dict:
     unfair = any((net_arm(it, r, a) or {}).get("pace_unfair") for r in ("candidate", "incumbent")
                  for a in ("equal", "fairy", "free"))
     unfair = unfair or any((v.get("external") or {}).get("pace_unfair") for v in it["selfplay"].values())
+    unfair = unfair or bool(ex.get("pace_unfair"))
     out["pace_unfair"] = bool(unfair)
+    # The headline is the candidate's target arm: held back when THAT arm's pace was not equal (training segments or
+    # the incumbent's arm being unfair are flagged above but do not change the candidate's result).
+    tarm = None if arm in ("league", "plain") else lps.EXPLOIT_TARGET_ARM[arm]
+    cand_unfair = bool(ex.get("pace_unfair")) or bool(tarm and (net_arm(it, "candidate", tarm) or {}).get("pace_unfair"))
+    if bt and cand_unfair:  # review finding 3: not "beats <target> at equal pace" when the pace was not equal
+        out["beats_target"] = False
+        out["headline_held"] = ex.get("headline_held") or "pace_unfair"
+    elif ex.get("headline_held"):
+        out["headline_held"] = ex["headline_held"]
     out["selfplay_learner_score_vs_target"] = learner
     out["decision"] = ({"final": dec.get("final"), "promoted": dec.get("promoted"), "reason": dec.get("reason")}
                        if dec else None)
@@ -153,13 +191,15 @@ def arm_status(root: str, decide: bool = True) -> dict:
     out["finished_gate"] = any((r.get("decision") or {}).get("final") for r in out["rows"])
     if arm == "fairy" and out["rows"]:
         base = out["rows"][0]["incumbent_target"]
-        lo = lower(base)
+        # Wilson over the games (2 per pair), not the normal range over pairs: 75 all-win pairs read 0.975.
+        lo = None if not base or base.get("score") is None else wilson_lower(base["score"], 2 * (base.get("pairs") or 0))
         # The stop rule needs the gate's least pairs too: a few all-win pairs read as [1.000, 1.000] and would stop
         # the arm (and launch_exploit_scale.sh passes --fairy-stop on this flag) on no evidence.
         need = stop_min_pairs(st)
         enough = base is not None and (base.get("pairs") or 0) >= need
         out["fairy_stop"] = None if lo is None or not enough else lo >= FAIRY_STOP_LOWER
         out["fairy_stop_min_pairs"] = need
+        out["fairy_stop_lower"] = None if lo is None else round(lo, 4)
         out["baseline_vs_fairy"] = base
     return out
 
@@ -173,8 +213,11 @@ def pilot(runs: list[str], runs_dir: str, decide: bool = True) -> dict:
     if total["used"] is None:
         total["note"] = "n/a off-cluster" if any(a["gpu_hours"].get("note") == "n/a off-cluster" for a in arms) \
             else "n/a"
-    return {"arms": arms, "total": total,
-            "headline": "an exploiter's result is 'beats <target> at equal pace', not general strength"}
+    out = {"arms": arms, "total": total,
+           "headline": "an exploiter's result is 'beats <target> at equal pace', not general strength"}
+    if any(a.get("arm") == "fairy" for a in arms):
+        out["fairy_opponent"] = fairy_desc()
+    return out
 
 
 # ----------------------------------------------------------------------------------------------- text
@@ -221,14 +264,19 @@ def format_text(p: dict) -> str:
             out.append(f"       incumbent {f3(inc['score']) if inc else '-'}"
                        + (f" [{f3(inc['ci'][0])}, {f3(inc['ci'][1])}]" if inc and inc['ci'][0] is not None else "")
                        + (f"; d {f3(r['d'])} SE {f3(r['se'])}" if r.get("d") is not None else "")
+                       + (f" (d - {r['promote_z']:g} SE {f3(r['d_low'])})" if r.get("d_low") is not None else "")
                        + f"; beats target {r['beats_target']}; pace unfair {r['pace_unfair']}"
                        + f"; self-play learner vs target {f3(r['selfplay_learner_score_vs_target'])}")
+            if r.get("headline_held"):
+                out.append(f"       headline held: {r['headline_held']}")
             out.append(f"       decision {d}")
         if a["arm"] == "fairy" and a.get("fairy_stop") is not None:
-            out.append(f"  Fairy stop rule (baseline lower bound >= {FAIRY_STOP_LOWER}): "
+            out.append(f"  Fairy stop rule (baseline Wilson lower bound {f3(a.get('fairy_stop_lower'))} >= {FAIRY_STOP_LOWER}): "
                        f"{'STOP the arm (gpu_budget.py --fairy-stop)' if a['fairy_stop'] else 'continue'}")
     t = p["total"]
     out.append(f"total GPU-hours: {t.get('note') if t['used'] is None else t['used']} of caps {t['cap']:g}")
+    if p.get("fairy_opponent"):
+        out.append(f"Fairy arm opponent: {p['fairy_opponent']}")
     out.append(p["headline"])
     return "\n".join(out)
 
