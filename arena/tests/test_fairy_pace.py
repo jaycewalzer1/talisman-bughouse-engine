@@ -96,6 +96,46 @@ def test_sitting_is_unchanged_in_pace_mode():
     assert [m.token for m in dec.messages] == ["fairy_dead"]
 
 
+class VirtualDropFairy(SlowFairy):
+    """Fairy whose best move at the stop is a virtual drop (search.cpp): "?" blocks its input thread until the search
+    returns, and the search then busy-waits for the piece until it has read "ptell fast" (or its clock runs down,
+    modelled as ``stuck_s``). A "ptell fast" sent after "?" is not read in time."""
+
+    def __init__(self, stuck_s=2.0):
+        super().__init__()
+        self.stuck_s = stuck_s
+
+    def _send(self, cmd):
+        self.sent.append(cmd)
+        if cmd.startswith("ping"):
+            self._q.put(f"pong {cmd.split()[1]}")
+        elif cmd == "go":
+            self.go_at = time.perf_counter()
+        elif cmd == "?":
+            self.q_at = time.perf_counter()
+            fast_first = "ptell fast" in self.sent[self.sent.index("go"):-1]
+            self._q.put("tellics ptell fast")
+
+            def finish():
+                self._q.put("tellics ptell x")
+                self._q.put(f"move {self.move}")
+            if fast_first:
+                finish()
+            else:
+                threading.Timer(self.stuck_s, finish).start()
+
+
+def test_the_pace_stop_sends_fast_before_question_mark_so_a_virtual_drop_wait_ends():
+    proc = VirtualDropFairy(stuck_s=2.0)
+    p = FairyPlayer("A_white", proc, base_ms=60_000, charge="pace", pace_k=110)
+    dec = p.decide(_obs())
+    go = proc.sent.index("go")
+    assert proc.sent[go + 1:go + 3] == ["ptell fast", "?"]
+    assert dec.kind == "move" and dec.uci == "e2e4"
+    assert p.wall_ms_total < 1000  # not the 2 s busy-wait
+    assert dec.think_ms == 11_000 // 110 and p.stops == 1
+
+
 @pytest.mark.parametrize("kw", [{"charge": "wall"}, {"charge": "nodes", "ms_per_node": 0.001},
                                 {"charge": "move", "move_s": 1}])
 def test_other_modes_never_send_question_mark(kw):

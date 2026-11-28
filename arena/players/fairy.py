@@ -237,12 +237,18 @@ class FairyProcess:
                     line = self._wait_for(done, collect=res.lines, timeout_s=stop_ms / 1000)
                 except TimeoutError:
                     res.stopped = True
+                    # "ptell fast" BEFORE "?": "?" blocks Fairy's input thread until the search returns
+                    # (xboard.cpp stop -> wait_for_search_finished), and if its best move is a virtual drop it then
+                    # busy-waits for the piece until "fast" (search.cpp), which it could no longer read. "fast" is
+                    # only read in that wait (timeman read it at go), and "new" clears it before the next search.
+                    self._send("ptell fast")
                     self._send("?")
                     line = self._wait_for(done, collect=res.lines, timeout_s=max(5.0, own_ms / 1000 + 5))
             else:
                 line = self._wait_for(done, collect=res.lines,
                                       timeout_s=max(5.0, (move_s if move_s > 0 else own_ms / 1000) + 5))
         except TimeoutError:
+            self._send("ptell fast")  # ends a virtual-drop wait, which "?" alone cannot (see the pace stop above)
             self._send("?")  # move now (stops a sit loop, if one ever starts)
             line = self._wait_for(lambda l: l.startswith("move "), collect=res.lines, timeout_s=10)
         res.wall_ms = int((time.perf_counter() - t0) * 1000)
