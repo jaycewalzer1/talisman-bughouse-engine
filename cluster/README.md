@@ -465,8 +465,10 @@ bash cluster/launch_exploit_scale.sh                     # prints the scale-up; 
 ```
 
 **Pilot** (`launch_exploit_pilot.sh`, caps 155 GPU-h, expected about 147): `league1` through the unchanged
-`launch_league_pilot.sh` (cap `LEAGUE_HOURS` 75; with `BUILD=1` and the Fairy arm on, `FAIRY_BUILD=1` makes the build
-job `lb_league1` also run `cluster/build_fairy.sh`); `xit13a` (`--exploit it13`, 2 x 4,000 games, gate 400 games /
+`launch_league_pilot.sh` (cap `LEAGUE_HOURS` 75, its v7 build job `lb_league1`); with `BUILD=1` and the Fairy arm on,
+the launcher runs `git submodule update --init third_party/Fairy-Stockfish` on the login node and submits Fairy's own
+build job `fb_xfairya` (`FAIRY_NO_FETCH=1 bash cluster/build_fairy.sh`, `--gres=gpu:rtx_6000:1` so its arch is the game
+nodes', 30 min) that only `xfairya` waits on, so a failed Fairy build stops only the Fairy arm; `xit13a` (`--exploit it13`, 2 x 4,000 games, gate 400 games /
 150 pairs, cap 38); `xfairya` (`--exploit fairy`, 2 x 200 games, gate 200 games in 2 parts / 75 pairs, cap 42).
 `ARMS="league it13 fairy"` picks arms. The exploit chains wait (`afterok`) on the league's build through the same
 sbatch shim as the league launcher; the build id is written into each exploit run's `pilot_jobs.tsv`, and the
@@ -476,14 +478,21 @@ Fairy binary, else it prints the build line. Per exploit run it writes `gate2/wa
 incumbent's target arm: Fairy `GATE2_ARMS=fairy` after the build; it13's equal arm is the league run's (same network,
 same settings), so it is submitted with `GATE2_REUSE_ROOT=runs/full/league1` only once the league run has it done
 (`XIT13_PRESUBMIT=1` forces it), else rl-loop's gate2 stage reuses it at iteration 1 (the chain's jobs carry
-`GATE2_REUSE_ROOT`). `BUILD=1` without the league arm needs `BUILD_ID=<the lb_ job>`.
+`GATE2_REUSE_ROOT`). `BUILD=1` without the league arm needs `BUILD_ID=<the lb_ job>`; `FAIRY_BUILD_ID=<the fb_ job>`
+waits on an existing Fairy build. A given id is looked up with `sacct` first: COMPLETED is not waited on (Slurm
+refuses `afterok` on a job it has dropped), PENDING/RUNNING is, a failed or unknown one is refused. The watchdog
+cancels a run whose listed job ended FAILED, OUT_OF_MEMORY, TIMEOUT, CANCELLED, NODE_FAIL, BOOT_FAIL, DEADLINE or
+PREEMPTED, or whose chain squeue shows `DependencyNeverSatisfied`.
 
 **Status** (`pilot_status.py [--json] [RUN ...]`, default league1 xit13a xfairya): per arm and iteration the two scores
 with 95% ranges (league: equal, free; it13: target vs upstream-it13, floor = 100 ms match vs it13 >= 0.40; Fairy:
 target vs Fairy, floor = the candidate's equal arm >= 0.40), the incumbent's target score, d/SE, decision and reason,
-`beats_target` (lower bound > 0.5), `pace_unfair` (our wall/charged outside [0.9, 1.1]), the self-play learner score
-vs the target, GPU-hours vs cap per arm and in total, GPU-hours per finished iteration, and the Fairy stop rule (the
-it13 baseline's lower bound vs Fairy >= 0.97). `league_pilot_status.py RUN_ROOT` shows the detail of one run.
+`beats_target` (lower bound > 0.5, held back with "headline held" when the candidate's target arm is `pace_unfair`),
+`pace_unfair` (our wall/charged outside [0.9, 1.1]), the gain's lower bound `d - z SE` the promotion needs
+(`--exploit-promote-z`, 1.645), the self-play learner score vs the target, GPU-hours vs cap per arm and in total,
+GPU-hours per finished iteration, the Fairy stop rule (the it13 baseline's Wilson lower bound vs Fairy over its games
+>= 0.97: 100 all-win pairs reach 0.981, one lost game in 200 does not), and what the Fairy opponent is (commit,
+classical eval without NNUE, 2 threads per seat, from `build_check.json`). `league_pilot_status.py RUN_ROOT` shows the detail of one run.
 
 **Scale-up** (`launch_exploit_scale.sh`): `gpu_budget.py --split` on the spendable GPU-hours (6,756 at $0.1315/GPU-h
 on 2026-11-27) gives it13 1,200, Fairy 300 (0 with the stop rule: `--fairy-stop`), reserve 30 (never assigned), the

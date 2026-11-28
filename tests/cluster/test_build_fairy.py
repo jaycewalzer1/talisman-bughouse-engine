@@ -120,3 +120,27 @@ def test_checks_pass_on_the_real_binary(tmp_path):
     assert r.returncode == 0, r.stderr
     check = json.loads((b.src / "build_check.json").read_text())
     assert check["arch"] == "apple-silicon" and check["bench_nps"] > 0 and check["bughouse"]
+
+
+def _git_records(b, recorded):
+    b.tool("git", f'echo "git $*" >> {b.log}; '
+                  f'[ "$1" = ls-tree ] && echo "160000 commit {recorded}\tthird_party/Fairy-Stockfish"; '
+                  f'[ "$1" = -C ] && [ "$3" = rev-parse ] && echo {COMMIT}; exit 0')
+
+
+def test_no_fetch_on_the_build_node(tmp_path):
+    # review finding 11: the build job runs on a compute node (maybe no network): the submodule at the recorded
+    # commit is not fetched again; elsewhere FAIRY_NO_FETCH=1 refuses with what to run on the login node
+    b = Build(tmp_path)
+    b.cpuinfo.write_text(INTEL + "model name\t: Intel(R) Xeon(R) Gold 6226 CPU @ 2.70GHz\n")
+    _git_records(b, COMMIT)
+    r = b.call(FAIRY_NO_FETCH=1)
+    assert r.returncode == 0, r.stderr
+    assert "at the recorded commit" in r.stdout and not [c for c in b.calls() if "submodule" in c]
+    check = json.loads((b.src / "build_check.json").read_text())
+    assert check["cpu_model"] == "Intel(R) Xeon(R) Gold 6226 CPU @ 2.70GHz"
+    _git_records(b, "1" * 40)
+    r = b.call(FAIRY_NO_FETCH=1)
+    assert r.returncode == 1 and "run 'git submodule update --init third_party/Fairy-Stockfish' on the login node" in r.stderr
+    r = b.call()  # the login node: fetched
+    assert "git submodule update --init third_party/Fairy-Stockfish" in b.calls()

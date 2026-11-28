@@ -1,7 +1,11 @@
 #!/bin/bash
 # Builds Fairy-Stockfish (third_party/Fairy-Stockfish, the submodule's commit) for the exploiter arm vs Fairy
-# (docs/custom_engine_spec_v8_exploiters.md 6.5). Run from anywhere; on PACE the league pilot's build job runs it
-# (launch_league_pilot.sh FAIRY_BUILD=1).
+# (docs/custom_engine_spec_v8_exploiters.md 6.5). Run from anywhere; on PACE its own build job fb_<XFAIRY_RUN> runs
+# it (cluster/launch_exploit_pilot.sh BUILD=1, on the game jobs' node class --gres=gpu:rtx_6000:1, so the arch picked
+# here is the game nodes'; only the Fairy arm waits on it).
+# The submodule: when its checkout is not at the commit the superproject records, `git submodule update --init` runs;
+# FAIRY_NO_FETCH=1 (the build job: compute nodes may have no network) refuses instead; the launcher runs the update on
+# the login node before submitting.
 #   bash cluster/build_fairy.sh
 # ARCH: x86-64-bmi2 on Intel CPUs with bmi2, x86-64-avx2 otherwise (AMD's bmi2 pext is slow), apple-silicon on Darwin;
 # FAIRY_ARCH overrides. make -j4 COMP=gcc (FAIRY_COMP overrides; clang on Darwin). cluster/modules.sh is sourced for the
@@ -30,7 +34,17 @@ run() {
 }
 
 echo "build_fairy: ARCH=$ARCH COMP=$COMP"
-run git submodule update --init "$FSF"
+want=$(git ls-tree HEAD "$FSF" 2>/dev/null | awk '$2 == "commit" { print $3 }' || true)
+have=$(git -C "$FSF" rev-parse HEAD 2>/dev/null || true)
+if [ -n "$want" ] && [ "$have" = "$want" ]; then
+  echo "build_fairy: $FSF is at the recorded commit $want"
+elif [ "${FAIRY_NO_FETCH:-0}" = 1 ]; then
+  echo "build_fairy: FAIL: $FSF is at ${have:-nothing}, not the recorded ${want:-commit}, and FAIRY_NO_FETCH=1 (no" \
+       "network on a compute node): run 'git submodule update --init $FSF' on the login node first" >&2
+  exit 1
+else
+  run git submodule update --init "$FSF"
+fi
 if [ "${DRY_RUN:-0}" = 1 ]; then
   commit=$(git -C "$FSF" rev-parse HEAD 2>/dev/null || echo unknown)
 else
@@ -61,12 +75,14 @@ bench=$("$SRC/stockfish" bench 2>&1 | tail -5)
 nps=$(sed -n 's/^Nodes\/second *: *\([0-9]*\).*/\1/p' <<<"$bench")
 [ -n "$nps" ] || { echo "build_fairy: FAIL: stockfish bench printed no nps: $bench" >&2; exit 1; }
 nnue=$(ls "$SRC"/*.nnue 2>/dev/null | head -1 || true)
-.venv/bin/python - "$check" "$commit" "$ARCH" "$COMP" "$nps" "${nnue:-}" <<'EOF'
+cpu_model=$(sed -n 's/^model name[[:space:]]*: *//p' "$CPUINFO" 2>/dev/null | head -1 || true)
+[ -n "$cpu_model" ] || cpu_model=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)
+.venv/bin/python - "$check" "$commit" "$ARCH" "$COMP" "$nps" "${nnue:-}" "${cpu_model:-}" "${SLURM_JOB_ID:-}" <<'EOF'
 import json, os, socket, sys, time
-path, commit, arch, comp, nps, nnue = sys.argv[1:]
+path, commit, arch, comp, nps, nnue, cpu_model, job = sys.argv[1:]
 json.dump({"commit": commit, "arch": arch, "comp": comp, "bench_nps": int(nps), "bughouse": True,
-           "nnue": os.path.basename(nnue) or None, "host": socket.gethostname(),
-           "when": time.strftime("%Y-%m-%dT%H:%M:%S")}, open(path + ".tmp", "w"), indent=1)
+           "nnue": os.path.basename(nnue) or None, "host": socket.gethostname(), "cpu_model": cpu_model or None,
+           "slurm_job_id": job or None, "when": time.strftime("%Y-%m-%dT%H:%M:%S")}, open(path + ".tmp", "w"), indent=1)
 os.replace(path + ".tmp", path)
 EOF
 echo "build_fairy: PASS $SRC/stockfish $commit $ARCH, variant bughouse, bench $nps nps -> $check"

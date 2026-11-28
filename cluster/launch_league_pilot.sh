@@ -28,8 +28,8 @@
 #            cluster/gate2_match.sh with the GATE2_* settings (spec v7 3.3 defaults), so iteration 1 waits only for
 #            the candidate's arms. A GATE2_* setting off its default is also passed to rl-loop (--gate2-*), so both
 #            sides use the same settings. A failure here is a warning: rl-loop's gate2 stage submits it itself.
-# FAIRY_BUILD=1 (spec v8 7.1, cluster/launch_exploit_pilot.sh sets it with BUILD=1): the build job also runs
-#            cluster/build_fairy.sh (Fairy-Stockfish for the exploiter arms). Unset or 0: as before.
+# FAIRY_BUILD=1 (spec v8 7.1; for a hand launch only: cluster/launch_exploit_pilot.sh now submits Fairy's own build
+#            job fb_<XFAIRY_RUN>, review finding 5): the build job also runs cluster/build_fairy.sh. Unset or 0: as before.
 # Cost: about 41 GPU-hours for iteration 1 and 30 for iteration 2 (spec v7 7.1); the watchdog stops the run at
 # GPU_HOURS (100). Status: python3 cluster/league_pilot_status.py runs/full/<RUN>.
 # Local checks (tests/cluster/test_league_pilot.py) only: PILOT_REF (pin file), PILOT_W2, PILOT_SP_ENGINE,

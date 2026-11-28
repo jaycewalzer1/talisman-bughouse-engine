@@ -5,3 +5,4 @@
 [submodule "third_party/Fairy-Stockfish"]
 	path = third_party/Fairy-Stockfish
 	url = https://github.com/fairy-stockfish/Fairy-Stockfish.git
+	ignore = untracked
