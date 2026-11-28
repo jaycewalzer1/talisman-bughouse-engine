@@ -33,6 +33,7 @@ REPO = lps.REPO
 DEFAULT_RUNS = ("league1", "xit13a", "xfairya")
 FLOOR = 0.40
 FAIRY_STOP_LOWER = 0.97
+FAIRY_STOP_MIN_PAIRS = 75  # spec v8: the Fairy arm's --gate2-min-pairs (100 pairs played)
 TARGET_NAME = {"league": "upstream-it13", "it13": "upstream-it13", "fairy": "Fairy-Stockfish"}
 
 
@@ -46,7 +47,27 @@ def arm_of(st: dict) -> str:
     if st.get("exploit_target"):
         return st["exploit_target"]
     extra = (st.get("settings") or {}).get("wave2_extra") or ""
+    if not extra and st.get("root"):  # no launch_settings.txt (a hand-made local run): a frozen league plan
+        import glob
+        if glob.glob(os.path.join(st["root"], "runs", "rl-it*", "stages", "league_plan.done")):
+            return "league"
     return "league" if "--league" in extra.split() else "plain"
+
+
+def stop_min_pairs(st: dict) -> int:
+    """The Fairy arm's --gate2-min-pairs: from launch_settings.txt's wave2_extra, else iteration 1's gate2.done
+    settings, else FAIRY_STOP_MIN_PAIRS."""
+    extra = ((st.get("settings") or {}).get("wave2_extra") or "").split()
+    if "--gate2-min-pairs" in extra[:-1]:
+        try:
+            return int(extra[extra.index("--gate2-min-pairs") + 1])
+        except ValueError:
+            pass
+    try:
+        with open(os.path.join(st.get("root") or "", "runs", "rl-it1", "stages", "gate2.done")) as f:
+            return int(json.load(f)["settings"]["min_pairs"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return FAIRY_STOP_MIN_PAIRS
 
 
 def score(x: dict | None) -> dict | None:
@@ -133,7 +154,12 @@ def arm_status(root: str, decide: bool = True) -> dict:
     if arm == "fairy" and out["rows"]:
         base = out["rows"][0]["incumbent_target"]
         lo = lower(base)
-        out["fairy_stop"] = None if lo is None else lo >= FAIRY_STOP_LOWER
+        # The stop rule needs the gate's least pairs too: a few all-win pairs read as [1.000, 1.000] and would stop
+        # the arm (and launch_exploit_scale.sh passes --fairy-stop on this flag) on no evidence.
+        need = stop_min_pairs(st)
+        enough = base is not None and (base.get("pairs") or 0) >= need
+        out["fairy_stop"] = None if lo is None or not enough else lo >= FAIRY_STOP_LOWER
+        out["fairy_stop_min_pairs"] = need
         out["baseline_vs_fairy"] = base
     return out
 

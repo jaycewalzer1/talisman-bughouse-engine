@@ -81,10 +81,19 @@ def settings(root: str) -> dict:
     return out
 
 
-def exploit_target(st: dict) -> str | None:
-    """it13 or fairy when launch_settings.txt's wave2_extra has rl-loop --exploit <target>, else None."""
+def exploit_target(st: dict, root: str | None = None) -> str | None:
+    """it13 or fairy when launch_settings.txt's wave2_extra has rl-loop --exploit <target>; else (a run without
+    launch_settings.txt, e.g. a hand-made local run) the "exploit" entry rl-loop froze into an iteration's
+    stages/league_plan.done; else None."""
     m = re.search(r"(?:^|\s)--exploit[ =](\S+)", st.get("wave2_extra") or "")
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    if root and not st.get("wave2_extra"):
+        for plan in sorted(glob.glob(os.path.join(root, "runs", "rl-it*", "stages", "league_plan.done"))):
+            target = ((read_json(plan) or {}).get("exploit") or {}).get("target")
+            if target in ("it13", "fairy"):
+                return target
+    return None
 
 
 def ours_ratio(woc):
@@ -416,7 +425,7 @@ def status(root: str, decide: bool = True) -> dict:
             jobs[k] = v
     except OSError:
         pass
-    exploit = exploit_target(st)
+    exploit = exploit_target(st, root)
     out = {"run": run, "root": root, "exists": os.path.isdir(root), "settings": st, "pilot_jobs": jobs,
            "stopped": os.path.exists(os.path.join(root, "STOP_WORKERS")),
            "iterations": [iteration(root, d, decide, exploit, gate_flags(st)) for d in its if os.path.isdir(d)], "gpu_hours": gh}

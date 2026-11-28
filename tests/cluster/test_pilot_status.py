@@ -261,3 +261,27 @@ def test_provisional_fairy_decision_from_hivemind_exploit(tmp_path):
     assert r["decision"]["final"] is False and r["decision"]["promoted"] is True, r["decision"]
     assert r["decision"]["reason"].startswith("promoted: target fairy d +0.062")
     assert r["score2"]["score"] == 0.5 and r["score2"]["pass"] is True and r["d"] == pytest.approx(0.0625)
+
+
+def test_fairy_stop_rule_needs_the_gate_min_pairs(tmp_path):
+    """Integration (v8 smoke): 2 all-win pairs read [1.000, 1.000]; the stop rule must not fire on them."""
+    fairy_run(tmp_path, baseline=(1.0, 0.0))
+    nets = tmp_path / "xfairya" / "gate2" / "nets" / IT13[:16] / "fairy"
+    s = json.loads((nets / "summary.json").read_text())
+    s["pairs"] = 2
+    (nets / "summary.json").write_text(json.dumps(s))
+    p = json.loads(run(["--json", "--no-decide", str(tmp_path / "xfairya")]).stdout)
+    (a,) = p["arms"]
+    assert a["fairy_stop"] is None and a["fairy_stop_min_pairs"] == 75
+
+
+def test_arm_from_the_frozen_plan_without_launch_settings(tmp_path):
+    """Integration (v8 smoke): a hand-made run has no launch_settings.txt wave2_extra; the arm comes from the plan."""
+    for name, plan, arm in (("x1", {"exploit": {"target": "it13", "k": 110}}, "it13"),
+                            ("x2", {"exploit": {"target": "fairy", "k": 110}}, "fairy"),
+                            ("l1", {"segments": {}}, "league"), ("p1", None, "plain")):
+        _, st = iteration(tmp_path / name)
+        if plan is not None:
+            write(st / "league_plan.done", plan)
+    p = json.loads(run(["--json", "--no-decide", *(str(tmp_path / n) for n in ("x1", "x2", "l1", "p1"))]).stdout)
+    assert [a["arm"] for a in p["arms"]] == ["it13", "fairy", "league", "plain"]
