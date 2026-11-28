@@ -67,18 +67,101 @@ def job_cpus() -> list[int] | None:
     return sorted(os.sched_getaffinity(0))
 
 
-def cpu_plan(threads: int, cpus: list[int] | None = None) -> dict | None:
-    """{"fairy": [seat 0 cpus, seat 1 cpus], "rest": [...]} out of ``cpus`` (default: the job's), the first
-    ``2 x threads`` to the Fairy team; None off Linux. Raises when fewer than ``2 x threads + 2`` cores are there."""
+SYSFS_CPU_ENV = "FAIRY_SYSFS_CPU"  # tests point it at a fake /sys/devices/system/cpu
+
+
+def _parse_cpu_list(text: str) -> list[int]:
+    """'0,40' or '0-1' or '3' -> [0, 40] / [0, 1] / [3]."""
+    out: list[int] = []
+    for part in text.strip().split(","):
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            out.extend(range(int(a), int(b) + 1))
+        else:
+            out.append(int(part))
+    return out
+
+
+def core_groups(cpus: list[int], sysfs: str | None = None) -> list[list[int]]:
+    """``cpus`` grouped by physical core (``topology/thread_siblings_list``; review finding 9: with SMT on, two CPUs
+    of one core must not go to the two sides), each group the job's CPUs of one core, ordered by their lowest CPU.
+    Where the topology cannot be read (no sysfs: the Mac, a container) every CPU is its own group."""
+    root = sysfs or os.environ.get(SYSFS_CPU_ENV) or "/sys/devices/system/cpu"
+    mine = set(cpus)
+    groups: dict[tuple[int, ...], list[int]] = {}
+    for c in sorted(mine):
+        try:
+            with open(os.path.join(root, f"cpu{c}", "topology", "thread_siblings_list")) as f:
+                sib = tuple(sorted(x for x in _parse_cpu_list(f.read()) if x in mine)) or (c,)
+        except (OSError, ValueError):
+            sib = (c,)
+        if c not in sib:
+            sib = (c,)
+        groups.setdefault(sib, []).append(c)
+    return sorted((sorted(g) for g in groups.values()), key=lambda g: g[0])
+
+
+def _flat(groups: list[list[int]]) -> list[int]:
+    return [c for g in groups for c in g]
+
+
+def worker_plans(workers: int, threads: int, cpus: list[int] | None = None, sysfs: str | None = None) -> list | None:
+    """One ``cpu_plan`` per concurrent game: worker w's Fairy seats get ``threads`` whole physical cores each, all
+    workers share the rest ("rest", our engine and Python). Each plan's "topology" says how: "cores" (whole cores,
+    SMT siblings kept together), or "cpus" when there are not enough physical cores but enough CPUs (the old split
+    of the sorted CPU list: SMT siblings may then be shared across the two sides, reported). None off Linux. Raises
+    below ``workers x 2 x threads + 2`` CPUs."""
     cpus = job_cpus() if cpus is None else sorted(cpus)
     if cpus is None:
         return None
-    need = 2 * int(threads) + 2
+    t, w = int(threads), int(workers)
+    span = 2 * t
+    need = w * span + 2
     if len(cpus) < need:
-        raise RuntimeError(f"Fairy at {threads} threads per seat needs {need} cores (2 x {threads} for the Fairy "
-                           f"team, 2 for our engine and Python); this job has {len(cpus)}: {cpus}")
-    t = int(threads)
-    return {"fairy": [cpus[:t], cpus[t:2 * t]], "rest": cpus[2 * t:]}
+        if w == 1:
+            raise RuntimeError(f"Fairy at {threads} threads per seat needs {need} cores (2 x {threads} for the Fairy "
+                               f"team, 2 for our engine and Python); this job has {len(cpus)}: {cpus}")
+        raise RuntimeError(f"{w} workers x 2 seats x {t} threads need {need} cores; this job has {len(cpus)}")
+    groups = core_groups(cpus, sysfs)
+    rest_groups = groups[w * span:]
+    if len(groups) >= w * span + 1 and len(_flat(rest_groups)) >= 2:
+        rest = _flat(rest_groups)
+        return [{"fairy": [_flat(groups[k * span:k * span + t]), _flat(groups[k * span + t:(k + 1) * span])],
+                 "rest": rest, "topology": "cores"} for k in range(w)]
+    smt = any(len(g) > 1 for g in groups)
+    if smt:
+        print(f"warning: {len(groups)} physical cores for {w * span} Fairy cores plus ours: SMT siblings are split "
+              f"between the two sides (topology 'cpus'; {groups})", file=sys.stderr, flush=True)
+    return [{"fairy": [cpus[k * span:k * span + t], cpus[k * span + t:(k + 1) * span]], "rest": cpus[w * span:],
+             "topology": "cpus"} for k in range(w)]
+
+
+def cpu_plan(threads: int, cpus: list[int] | None = None, sysfs: str | None = None) -> dict | None:
+    """{"fairy": [seat 0 cpus, seat 1 cpus], "rest": [...], "topology": "cores" | "cpus"} out of ``cpus`` (default:
+    the job's): ``threads`` whole physical cores per Fairy seat, the rest ours (``worker_plans`` with one worker);
+    None off Linux. Raises when fewer than ``2 x threads + 2`` CPUs are there."""
+    plans = worker_plans(1, threads, cpus, sysfs)
+    return None if plans is None else plans[0]
+
+
+def cpu_topology(cpus: list[int] | None = None, sysfs: str | None = None) -> dict | None:
+    """The job's CPUs as physical cores, plus the CPU model (``/proc/cpuinfo``), for the reports; None off Linux."""
+    cpus = job_cpus() if cpus is None else sorted(cpus)
+    if cpus is None:
+        return None
+    groups = core_groups(cpus, sysfs)
+    model = None
+    try:
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    model = line.split(":", 1)[1].strip()
+                    break
+    except OSError:
+        pass
+    return {"cpus": cpus, "cores": groups, "smt": any(len(g) > 1 for g in groups), "model": model}
 
 
 def reserved_rest_cpus() -> list[int] | None:
@@ -286,27 +369,31 @@ class FairyProcess:
             proc.kill()
 
 
-# A busy middlegame (Fairy searches it at full speed for as long as asked): the load-true measurement's position.
+# A busy middlegame (Fairy searches it at full speed for as long as asked): the load measurement's position.
 LOAD_FEN = "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R[Pp] w KQkq - 6 5"
-MEASURE_UNDER_FAIRY_ENV = "MEASURE_UNDER_FAIRY"  # threads per seat: wave 2 ms/node is measured under Fairy load
+MEASURE_UNDER_FAIRY_ENV = "MEASURE_UNDER_FAIRY"  # threads per seat: wave 2 ms/node is measured beside the Fairy team
+MEASURE_FAIRY_MODE_ENV = "MEASURE_FAIRY_MODE"  # "idle" (default) or "load": which of the two measurements is charged
 
 
 class FairyLoad:
-    """Spec v8 3.2, load-true ms/node: the Fairy team (two processes x ``threads``, pinned as in the games) searches
-    ``LOAD_FEN`` while the block runs, so our engine is measured on the machine it will play on.
+    """The Fairy team (two processes x ``threads``, pinned as in the games, hash allocated) beside a measurement of
+    our engine: searching ``LOAD_FEN`` while the block runs (``search=True``, the load measurement), or started and
+    idle (``search=False``), which is how it sits during our searches in the games: the simulator asks the players one
+    at a time (arena/sim.py), so Fairy never searches while our engine does (review finding 2).
 
-        with FairyLoad(threads=2):
+        with FairyLoad(threads=2, search=False):
             ms = measure_wave2_ms_per_node(...)
     """
 
     def __init__(self, threads: int = 2, *, hash_mb: int = 256, binary: str | None = None, cpus=None,
-                 fen: str = LOAD_FEN) -> None:
+                 fen: str = LOAD_FEN, search: bool = True) -> None:
         if cpus is None:
             plan = cpu_plan(threads)
             cpus = None if plan is None else plan["fairy"]
         self.procs = [FairyProcess(binary or FAIRY_BINARY, threads=threads, hash_mb=hash_mb,
                                    cpus=cpus[i] if cpus else None) for i in range(2)]
         self.fen = fen
+        self.search = bool(search)
         self.nodes = 0
 
     def __enter__(self) -> "FairyLoad":
@@ -315,17 +402,19 @@ class FairyLoad:
             for cmd in ("new", "variant bughouse", "force", f"setboard {self.fen}", "st 3600"):
                 p._send(cmd)
             p._ping(3)
-            p._send("go")
+            if self.search:
+                p._send("go")
         return self
 
     def __exit__(self, *exc) -> None:
         for p in self.procs:
             try:
-                p._send("?")
-                lines: list[str] = []
-                p._wait_for(lambda l: l.startswith("move "), collect=lines, timeout_s=10)
-                last = [int(m.group(4)) for m in map(_THINK_RE.match, lines) if m]
-                self.nodes += last[-1] if last else 0  # what the load searched (evidence it ran)
+                if self.search:
+                    p._send("?")
+                    lines: list[str] = []
+                    p._wait_for(lambda l: l.startswith("move "), collect=lines, timeout_s=10)
+                    last = [int(m.group(4)) for m in map(_THINK_RE.match, lines) if m]
+                    self.nodes += last[-1] if last else 0  # what the load searched (evidence it ran)
             except Exception:  # noqa: BLE001 - the load is best effort; closing below kills it anyway
                 pass
             finally:
@@ -491,4 +580,5 @@ def fairy_team(team: str, *, seed: int = 0, nodes: int = 0, **kw) -> dict:
 
 
 __all__ = ["FairyProcess", "FairyPlayer", "FairyResult", "fairy_team", "fairy_available", "FAIRY_BINARY", "cpu_plan",
-           "job_cpus", "pinned_command", "reserved_rest_cpus", "append_telemetry", "PACE_TELEMETRY_ENV", "RESERVED_ENV", "FairyLoad", "MEASURE_UNDER_FAIRY_ENV"]
+           "job_cpus", "pinned_command", "reserved_rest_cpus", "append_telemetry", "PACE_TELEMETRY_ENV", "RESERVED_ENV", "FairyLoad", "MEASURE_UNDER_FAIRY_ENV",
+           "MEASURE_FAIRY_MODE_ENV", "core_groups", "worker_plans", "cpu_topology"]

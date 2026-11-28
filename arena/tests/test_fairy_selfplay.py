@@ -227,3 +227,71 @@ def test_argument_checks():
     with pytest.raises(SystemExit):
         fs.parse_args(["--segment-dir", "a", "--data-dir", "b", "--generator", "g", "--seed", "1", "--games", "0",
                        "--wave2-json", "w"])
+
+
+def test_resume_in_another_job_or_on_another_host_measures_again(tmp_path, monkeypatch):
+    # review finding 8: a job resumed after the time limit may land on another node; its ms/node is not reused there
+    monkeypatch.setenv("SLURM_JOB_ID", "111")
+    log, plays = [], []
+    args = _args(tmp_path)
+    assert fs.run(args, factories(log, plays=plays), _measure) == 0
+    first = json.loads((tmp_path / "seg" / "ms_per_node.json").read_text())
+    assert first["slurm_job_id"] == "111" and first["host"] == os.uname().nodename
+    rows = [json.loads(l) for l in (tmp_path / "seg" / "games.jsonl").read_text().splitlines()]
+    (tmp_path / "data" / next(r for r in rows if r["chunk"])["chunk"]).unlink()
+    (tmp_path / "seg" / "segment.json").unlink()
+    measured = []
+    assert fs.run(args, factories(log), lambda: measured.append(1) or _measure()) == 0
+    assert measured == []  # same job, same host: reused
+    (tmp_path / "data" / next(r for r in rows if r["chunk"])["chunk"]).unlink(missing_ok=True)
+    rows2 = [json.loads(l) for l in (tmp_path / "seg" / "games.jsonl").read_text().splitlines()]
+    (tmp_path / "data" / next(r for r in rows2 if r.get("chunk"))["chunk"]).unlink(missing_ok=True)
+    (tmp_path / "seg" / "segment.json").unlink()
+    monkeypatch.setenv("SLURM_JOB_ID", "222")
+    assert fs.run(args, factories(log), lambda: measured.append(1) or {"ms_per_node": 0.07, "source": "fake"}) == 0
+    assert measured == [1]
+    rec = json.loads((tmp_path / "seg" / "ms_per_node.json").read_text())
+    assert rec["ms_per_node"] == 0.07 and rec["slurm_job_id"] == "222"
+    assert [p["slurm_job_id"] for p in rec["previous"]] == ["111"]
+    seg = json.loads((tmp_path / "seg" / "segment.json").read_text())
+    assert seg["learner_ms_per_node"] == 0.07 and seg["remeasured"] == 1
+    assert seg["measured_on"] == {"host": os.uname().nodename, "slurm_job_id": "222"}
+
+
+def test_the_measurement_charges_fairy_idle_and_records_both(monkeypatch):
+    # review finding 2: the simulator never runs both sides at once, so the charged ms/node is measured with the
+    # Fairy team started, pinned and idle; the measurement while it searches is recorded beside it.
+    import arena.players.fairy as fairy_mod
+    import arena.pool as pool_mod
+
+    seen = []
+
+    class Load:
+        def __init__(self, threads, *, hash_mb, cpus, binary, search):
+            self.search, self.nodes = search, 1000 if search else 0
+            seen.append(("load", search, cpus, threads))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    def measure(binary, model, **kw):
+        searching = seen[-1][1]
+        return {"ms_per_node": 0.30 if searching else 0.20, "binary": binary}
+
+    monkeypatch.setattr(fairy_mod, "FairyLoad", Load)
+    monkeypatch.setattr(pool_mod, "measure_upstream_arm", measure)
+    kw = {"model": "/m.onnx", "sit_gate": True}
+    rec = fs.real_measure(kw, "/bin/w2", 2, [[0, 1], [2, 3]], 800, 10, 3000)
+    assert [s[1] for s in seen] == [False, True] and all(s[2] == [[0, 1], [2, 3]] for s in seen)
+    assert rec["mode"] == "idle" and rec["ms_per_node"] == 0.20
+    assert rec["ms_per_node_idle"] == 0.20 and rec["ms_per_node_load"] == 0.30
+    assert rec["measurements"]["load"]["load"]["fairy_searching"] is True
+    load = fs.real_measure(kw, "/bin/w2", 2, None, 800, 10, 3000, mode="load")
+    assert load["ms_per_node"] == 0.30 and load["mode"] == "load"
+    with pytest.raises(ValueError):
+        fs.real_measure(kw, "/bin/w2", 2, None, 800, 10, 3000, mode="busy")
+    assert fs.parse_args(["--segment-dir", "s", "--data-dir", "d", "--generator", "g", "--seed", "1", "--games", "2",
+                          "--wave2-json", "w"]).measure_mode == "idle"

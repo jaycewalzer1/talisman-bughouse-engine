@@ -169,8 +169,8 @@ def test_team_options_reach_players_and_processes():
 
 
 def test_cpu_plan_and_the_core_check():
-    plan = cpu_plan(2, cpus=[8, 9, 10, 11, 12, 13])
-    assert plan == {"fairy": [[8, 9], [10, 11]], "rest": [12, 13]}
+    plan = cpu_plan(2, cpus=[8, 9, 10, 11, 12, 13], sysfs="/nonexistent")
+    assert plan == {"fairy": [[8, 9], [10, 11]], "rest": [12, 13], "topology": "cores"}
     with pytest.raises(RuntimeError, match="needs 6 cores"):
         cpu_plan(2, cpus=[0, 1, 2, 3, 4])
     if not hasattr(fairy_mod.os, "sched_getaffinity"):
@@ -222,3 +222,63 @@ def test_real_load_searches_while_open():
     with FairyLoad(threads=1, hash_mb=16) as load:
         time.sleep(0.3)
     assert load.nodes > 0
+
+
+def _sysfs(tmp_path, siblings: dict[int, str]):
+    for cpu, text in siblings.items():
+        d = tmp_path / f"cpu{cpu}" / "topology"
+        d.mkdir(parents=True)
+        (d / "thread_siblings_list").write_text(text + "\n")
+    return str(tmp_path)
+
+
+def test_core_groups_keep_smt_siblings_together(tmp_path):
+    # review finding 9: Slurm hands out both threads of a core; the sorted list [0, 1, 2, 40, 41, 42] split by
+    # position would give Fairy seat 1 CPU 40, the sibling of seat 0's CPU 0.
+    sysfs = _sysfs(tmp_path, {c: f"{c % 40},{c % 40 + 40}" for c in (0, 1, 2, 3, 4, 5, 40, 41, 42, 43, 44, 45)})
+    cpus = [0, 1, 2, 3, 4, 5, 40, 41, 42, 43, 44, 45]
+    assert fairy_mod.core_groups(cpus, sysfs) == [[0, 40], [1, 41], [2, 42], [3, 43], [4, 44], [5, 45]]
+    plan = cpu_plan(2, cpus=cpus, sysfs=sysfs)
+    assert plan["topology"] == "cores"
+    assert plan["fairy"] == [[0, 40, 1, 41], [2, 42, 3, 43]] and plan["rest"] == [4, 44, 5, 45]
+    # Six CPUs on three cores: not enough whole cores, the old split (reported as "cpus", with a warning)
+    small = cpu_plan(2, cpus=[0, 1, 2, 40, 41, 42], sysfs=sysfs)
+    assert small["topology"] == "cpus" and small["fairy"] == [[0, 1], [2, 40]] and small["rest"] == [41, 42]
+
+
+def test_without_topology_every_cpu_is_a_core_and_the_plan_is_unchanged(tmp_path):
+    plan = cpu_plan(2, cpus=[8, 9, 10, 11, 12, 13], sysfs=str(tmp_path / "none"))
+    assert plan == {"fairy": [[8, 9], [10, 11]], "rest": [12, 13], "topology": "cores"}
+    plans = fairy_mod.worker_plans(2, 1, cpus=list(range(6)), sysfs=str(tmp_path / "none"))
+    assert [p["fairy"] for p in plans] == [[[0], [1]], [[2], [3]]] and plans[0]["rest"] == [4, 5]
+    with pytest.raises(RuntimeError, match="2 workers x 2 seats x 1 threads need 6 cores"):
+        fairy_mod.worker_plans(2, 1, cpus=list(range(5)))
+
+
+def test_the_gate_measurement_beside_fairy_charges_idle_and_records_both(monkeypatch):
+    from arena.players import upstream as up
+
+    seen = []
+
+    class Load:
+        def __init__(self, threads, search):
+            self.search, self.nodes = search, 5 if search else 0
+            seen.append(search)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    monkeypatch.setattr(fairy_mod, "FairyLoad", Load)
+    monkeypatch.setattr(up, "measure_upstream_ms_per_node", lambda **kw: 0.3 if seen[-1] else 0.2)
+    monkeypatch.setenv("MEASURE_UNDER_FAIRY", "2")
+    assert up.measure_wave2_ms_per_node() == 0.2 and seen == [False, True]
+    assert up.LAST_FAIRY_MEASURE == {"mode": "idle", "ms_per_node_idle": 0.2, "ms_per_node_load": 0.3,
+                                     "fairy_threads": 2}
+    monkeypatch.setenv("MEASURE_FAIRY_MODE", "load")
+    assert up.measure_wave2_ms_per_node() == 0.3
+    monkeypatch.setenv("MEASURE_FAIRY_MODE", "busy")
+    with pytest.raises(ValueError):
+        up.measure_wave2_ms_per_node()

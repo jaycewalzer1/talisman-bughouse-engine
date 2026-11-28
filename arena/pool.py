@@ -569,13 +569,19 @@ def measure_upstream_arm(binary: str, model: str, nodes: int = 800, repeats: int
         ms = measure_upstream_ms_per_node(nodes=nodes, repeats=repeats, binary=binary, model=model, coreml=coreml,
                                           **extra)
     else:
+        from arena.players.upstream import LAST_FAIRY_MEASURE
+
+        LAST_FAIRY_MEASURE.clear()
         ms = measure_wave2_ms_per_node(nodes=nodes, repeats=repeats, flags=wave2, binary=binary, model=model,
                                        coreml=coreml, **extra)
+        if LAST_FAIRY_MEASURE:
+            extra = {**extra, "fairy_measure": dict(LAST_FAIRY_MEASURE)}
     return {"binary": binary, "model": model, "nodes_requested": nodes, "repeats": repeats, "ms_per_node": ms,
             "kind": "upstream" if wave2 is None else "wave2", "coreml": coreml, "host": os.uname().nodename,
             "when": time.strftime("%Y-%m-%dT%H:%M:%S"), **({"flags": wave2} if wave2 else {}),
             **({"engine_options": dict(engine_options)} if engine_options else {}),
-            **({"warm_ms": int(warm_ms)} if warm_ms > 0 else {})}
+            **({"warm_ms": int(warm_ms)} if warm_ms > 0 else {}),
+            **({"fairy_measure": extra["fairy_measure"]} if "fairy_measure" in extra else {})}
 
 
 def apply_ms_per_node(pool: Pool, cache_path: str | None = None, *, nodes: int = 400, repeats: int = 3,

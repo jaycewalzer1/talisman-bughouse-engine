@@ -29,8 +29,9 @@
 # Spec v8 (docs/custom_engine_spec_v8_exploiters.md 6.4), all off unless asked for:
 #   fairy  arm vs Fairy-Stockfish at equal pace (docs/fairy_equal_pace.md): pool arena/pools/wave2_fairy.json,
 #          opponent fairy-equal (charge pace, pace_k GATE2_FAIRY_K 110, GATE2_FAIRY_THREADS 2 per seat), our side
-#          clock_k GATE2_FAIRY_K, no think head; GATE2_FAIRY_WORKERS (1) games at a time; our ms/node measured under
-#          the Fairy team's load (MEASURE_UNDER_FAIRY), our engine kept off its cores (FAIRY_RESERVED_THREADS), wall
+#          clock_k GATE2_FAIRY_K, no think head; GATE2_FAIRY_WORKERS (1) games at a time; our ms/node measured beside
+#          the Fairy team, idle (charged) and searching (MEASURE_UNDER_FAIRY; both in summary.json "fairy_measure"),
+#          our engine kept off its cores (FAIRY_RESERVED_THREADS), wall
 #          and charged time per side logged (ARENA_PACE_TELEMETRY, <arm>/part<k>/pace_telemetry.jsonl).
 #   Every merged arm also writes <arm>/done; a call returns at once only when every arm it asks for is done, and the
 #   net-level done is written when every arm of the call is merged. A net dir may hold any subset of arms: settings
@@ -229,6 +230,7 @@ def counter(g, name):  # a per-team counter the controller reports (e.g. think_h
             found = (found or 0) + v[g["contender_team"]][name]
     return found
 games, errors, by_pair, ms, gave_up = [], 0, {}, {}, []
+fairy_ms = {}
 ahead = behind = 0
 missing = None
 parts = sorted((d for d in glob.glob(os.path.join(adir, "part*"))  # part<k> folders only, not a stray part1.log
@@ -247,8 +249,11 @@ for part in parts:
     elif os.path.exists(os.path.join(part, "summary.json")):
         rows = list(json.load(open(os.path.join(part, "summary.json"))).get("games") or [])
     try:
-        ms[k] = {key: v.get("ms_per_node") for key, v in
-                 (json.load(open(os.path.join(part, "summary.json"))).get("ms_per_node") or {}).items()}
+        recs = (json.load(open(os.path.join(part, "summary.json"))).get("ms_per_node") or {}).items()
+        ms[k] = {key: v.get("ms_per_node") for key, v in recs}
+        fm = {key: v["fairy_measure"] for key, v in recs if isinstance(v, dict) and v.get("fairy_measure")}
+        if fm:  # the fairy arm: both measurements beside the Fairy team, and which one was charged
+            fairy_ms[f"part{k}"] = fm
     except (OSError, ValueError):
         pass
     for g in rows:
@@ -310,6 +315,8 @@ if arm in cfg.get("arm_opponent", {}):  # spec v8: the fairy arm's opponent, pac
     threads = cfg["arm_settings"][arm]["threads"]
     summary["fairy_cpu_s"] = round(sum(float(g.get("wall_s") or 0) for g in games) * threads * 2, 1)
     summary["opponent_kw"] = opp["opponent_kw"]
+    if fairy_ms:
+        summary["fairy_measure"] = fairy_ms
 with open(os.path.join(adir, "pairs.tsv.tmp"), "w") as f:
     f.write("part\tpair_index\topening_id\tcontender_team\tscore_pair\tgame_ids\n")
     for ((k, i), gs), s in zip(pairs, scores):

@@ -12,8 +12,10 @@ kept as the HDST record self-play writes). The opponent is the Fairy-Stockfish t
 Rules v3, base ``--base-ms``, the ``train`` openings (never the gate's ``bughouse`` set), colour-swapped pairs from
 SEED (``paired_schedule``: the learner team alternates).
 
-Before the first game the learner's ms/node is measured warm while the Fairy team searches on its cores (load-true),
-kept in ``SEGMENT_DIR/ms_per_node.json`` and reused on resume. Per finished game: the learner's records go into
+Before the first game the learner's ms/node is measured warm twice, with the Fairy team started on its cores and idle
+and while it searches there; the idle one is charged (``--measure-mode``; the simulator never runs both sides at
+once), both are kept in ``SEGMENT_DIR/ms_per_node.json``, reused on resume in the same job on the same host and
+measured again elsewhere. Per finished game: the learner's records go into
 ``DATA_DIR/fairy_<seed>_<game>.dst`` (one HDST chunk, written atomically by the engine; games that end aborted or at
 the ply cap are discarded: no chunk) and one line into ``SEGMENT_DIR/games.jsonl``. A game whose player crashed is
 replayed with the next schedule entry, at most ``GAMES // 10 + 2`` times in all, then the script exits 1. Resumable:
@@ -114,18 +116,45 @@ def real_fairy(team: str, seed: int, k: float, threads: int, base_ms: int, cpus,
                       base_ms=base_ms, cpus=cpus, **({"binary": binary} if binary else {}))
 
 
-def real_measure(kw: dict, binary: str | None, threads: int, cpus, nodes: int, repeats: int, warm_ms: int) -> dict:
-    """Load-true warm ms/node of the learner (arena.pool's wave 2 measurement, under the Fairy team's load)."""
+MEASURE_MODES = ("idle", "load")
+
+
+def real_measure(kw: dict, binary: str | None, threads: int, cpus, nodes: int, repeats: int, warm_ms: int,
+                 mode: str = "idle") -> dict:
+    """The learner's warm ms/node (arena.pool's wave 2 measurement) twice: with the Fairy team started, pinned and
+    idle ("idle"), and while it searches on its cores ("load"). ``mode`` picks the one charged in the games. Default
+    idle: the simulator asks the players one at a time (arena/sim.py), so Fairy never searches while our engine does,
+    and a load measurement would overcharge us on shared cache, memory bandwidth and turbo (review finding 2). Both
+    are recorded; the games' wall over charged checks the choice in both directions."""
     from arena.players.fairy import FairyLoad
     from arena.players.upstream import WAVE2_BINARY
     from arena.pool import measure_upstream_arm
 
-    with FairyLoad(threads=threads, hash_mb=HASH_MB, cpus=cpus,
-                   binary=os.environ.get("FAIRY_BINARY") or None) as load:
-        rec = measure_upstream_arm(binary or WAVE2_BINARY, kw["model"], nodes=nodes, repeats=repeats,
-                                   wave2=flags_of(kw), warm_ms=warm_ms)
-    rec["load"] = {"fairy_threads": threads, "fairy_seats": 2, "fairy_nodes": load.nodes}
+    if mode not in MEASURE_MODES:
+        raise ValueError(f"measure mode {mode!r} not in {MEASURE_MODES}")
+    fb = os.environ.get("FAIRY_BINARY") or None
+    out = {}
+    for m in MEASURE_MODES:
+        with FairyLoad(threads=threads, hash_mb=HASH_MB, cpus=cpus, binary=fb, search=(m == "load")) as load:
+            out[m] = measure_upstream_arm(binary or WAVE2_BINARY, kw["model"], nodes=nodes, repeats=repeats,
+                                          wave2=flags_of(kw), warm_ms=warm_ms)
+        out[m]["load"] = {"fairy_threads": threads, "fairy_seats": 2, "fairy_searching": m == "load",
+                          "fairy_nodes": load.nodes}
+    rec = dict(out[mode])
+    rec.update({"mode": mode, "ms_per_node_idle": out["idle"]["ms_per_node"],
+                "ms_per_node_load": out["load"]["ms_per_node"], "measurements": out})
     return rec
+
+
+def measure_place() -> dict:
+    """Where a measurement is made: the host and the Slurm job (None off Slurm)."""
+    return {"host": os.uname().nodename, "slurm_job_id": os.environ.get("SLURM_JOB_ID")}
+
+
+def same_place(rec: dict, where: dict) -> bool:
+    """A stored measurement is reused only on the same host in the same job (a record without the keys: a measurement
+    by this script before the check, reused only off Slurm on the same host)."""
+    return rec.get("host", where["host"]) == where["host"] and rec.get("slurm_job_id") == where["slurm_job_id"]
 
 
 # ------------------------------------------------------------------------------------------------ one game
@@ -209,6 +238,12 @@ def summarize(args, games: list[dict], errors: int, ms_rec: dict) -> dict:
            "fairy_cpu_s": round(wall_s * args.threads * 2, 1),
            "fairy_nps_mean": round(sum(nps) / len(nps)) if nps else None,
            "learner_ms_per_node": ms_rec["ms_per_node"],
+           "learner_ms_per_node_mode": ms_rec.get("mode"),
+           "learner_ms_per_node_idle": ms_rec.get("ms_per_node_idle"),
+           "learner_ms_per_node_load": ms_rec.get("ms_per_node_load"),
+           "measured_on": {"host": ms_rec.get("host"), "slurm_job_id": ms_rec.get("slurm_job_id")},
+           "remeasured": len(ms_rec.get("previous") or []),
+           "cpu_topology": ms_rec.get("topology"),
            "wall_over_charged": {"learner": learner_ratio, "fairy": ratio("fairy")},
            "learner_gpu_busy_share": round(sum(g["learner"]["wall_ms"] for g in games) / 1000 / wall_s, 4)
            if wall_s else None,
@@ -223,7 +258,7 @@ def summarize(args, games: list[dict], errors: int, ms_rec: dict) -> dict:
 def run(args, factories: dict | None = None, measure=None) -> int:
     """The segment; ``factories`` ({"learner": f(team, seed) -> (players, controller), "fairy": f(team, seed) ->
     players}) and ``measure`` (f() -> {"ms_per_node": ...}) replace the real players and measurement (tests)."""
-    from arena.players.fairy import cpu_plan
+    from arena.players.fairy import cpu_topology, worker_plans
 
     os.makedirs(args.segment_dir, exist_ok=True)
     os.makedirs(args.data_dir, exist_ok=True)
@@ -232,48 +267,54 @@ def run(args, factories: dict | None = None, measure=None) -> int:
     kw = learner_kw(args.wave2_json, args.generator, args.k) if factories is None else {}
 
     plan = None
+    topology = None
     if factories is None:
-        # Spec v8 6.6: the Fairy team gets 2 x threads cores per game at a time, we keep the rest (at least 2).
+        # Spec v8 6.6: the Fairy team gets 2 x threads whole cores per game at a time, we keep the rest (at least 2).
         try:
-            plans = [cpu_plan(args.threads)] if args.workers == 1 else None
-            if args.workers > 1:
-                from arena.players.fairy import job_cpus
-
-                cpus = job_cpus()
-                if cpus is not None:
-                    span = 2 * args.threads
-                    if len(cpus) < args.workers * span + 2:
-                        raise RuntimeError(f"{args.workers} workers x 2 seats x {args.threads} threads need "
-                                           f"{args.workers * span + 2} cores; this job has {len(cpus)}")
-                    plans = [{"fairy": [cpus[w * span:w * span + args.threads],
-                                        cpus[w * span + args.threads:(w + 1) * span]],
-                              "rest": cpus[args.workers * span:]} for w in range(args.workers)]
-                else:
-                    plans = [None] * args.workers
+            plans = worker_plans(args.workers, args.threads) or [None] * args.workers
         except RuntimeError as error:
             print(f"fairy_selfplay: refused: {error}", file=sys.stderr)
             return 2
         plan = plans
         if plans[0] is not None:
             os.sched_setaffinity(0, plans[0]["rest"])  # this process and our engines keep off the Fairy cores
+            topology = {**(cpu_topology() or {}), "plan": plans[0]["topology"],
+                        "fairy": [p["fairy"] for p in plans], "rest": plans[0]["rest"]}
+            print(f"cpus: {json.dumps(topology, separators=(',', ':'))}", flush=True)
 
-    # ms/node: measured once, load-true, then reused on resume.
+    # ms/node: measured once per host and job, then reused on resume in the same job (review finding 8: a job resumed
+    # after the 16 h limit may land on another node; it re-measures there, the old record kept under "previous").
     ms_path = os.path.join(args.segment_dir, "ms_per_node.json")
+    where = measure_place()
+    previous = None
     if args.ms_per_node:
         ms_rec = {"ms_per_node": float(args.ms_per_node), "source": "--ms-per-node"}
-    elif os.path.exists(ms_path):
-        with open(ms_path) as f:
-            ms_rec = json.load(f)
-        print(f"ms/node {ms_rec['ms_per_node']:.4f} from {ms_path}", flush=True)
     else:
-        if measure is None:
-            cpus = plan[0]["fairy"] if plan and plan[0] else None
-            ms_rec = real_measure(kw, args.wave2_binary, args.threads, cpus, args.measure_nodes,
-                                  args.measure_repeats, args.measure_warm_ms)
-        else:
-            ms_rec = measure()
-        write_json_atomic(ms_path, ms_rec)
-        print(f"ms/node {ms_rec['ms_per_node']:.4f} measured under Fairy load", flush=True)
+        ms_rec = None
+        if os.path.exists(ms_path):
+            with open(ms_path) as f:
+                old = json.load(f)
+            if same_place(old, where):
+                ms_rec = old
+                print(f"ms/node {ms_rec['ms_per_node']:.4f} from {ms_path}", flush=True)
+            else:
+                previous = old
+                print(f"ms/node in {ms_path} was measured on {old.get('host')} job {old.get('slurm_job_id')}, this "
+                      f"is {where['host']} job {where['slurm_job_id']}: measuring again", flush=True)
+        if ms_rec is None:
+            if measure is None:
+                cpus = plan[0]["fairy"] if plan and plan[0] else None
+                ms_rec = real_measure(kw, args.wave2_binary, args.threads, cpus, args.measure_nodes,
+                                      args.measure_repeats, args.measure_warm_ms, args.measure_mode)
+            else:
+                ms_rec = measure()
+            ms_rec = {**ms_rec, **where}
+            if previous is not None:
+                ms_rec["previous"] = [*(previous.pop("previous", None) or []), previous]
+            write_json_atomic(ms_path, ms_rec)
+            print(f"ms/node {ms_rec['ms_per_node']:.4f} measured ({ms_rec.get('mode', 'given')})", flush=True)
+    if topology is not None:
+        ms_rec = {**ms_rec, "topology": topology}
 
     if factories is None:
         kw = {**kw, "ms_per_node": float(ms_rec["ms_per_node"])}
@@ -391,6 +432,9 @@ def parse_args(argv=None):
     ap.add_argument("--measure-nodes", type=int, default=800)
     ap.add_argument("--measure-repeats", type=int, default=10)
     ap.add_argument("--measure-warm-ms", type=int, default=3000)
+    ap.add_argument("--measure-mode", choices=MEASURE_MODES, default="idle",
+                    help="the ms/node charged in the games: measured with the Fairy team idle (default; the simulator "
+                         "never runs both sides at once) or searching (both are measured and recorded)")
     args = ap.parse_args(argv)
     for name in ("games", "threads", "workers", "base_ms"):
         if getattr(args, name) <= 0:

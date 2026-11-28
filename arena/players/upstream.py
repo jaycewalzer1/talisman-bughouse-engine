@@ -1327,6 +1327,11 @@ def wave2_team(team: str, *, seed: int = 0, nodes: int = 400, **kw) -> dict:
     return {s: ctl.player(s) for s in team_seats(team)}
 
 
+# The last measurement beside the Fairy team (MEASURE_UNDER_FAIRY): {mode, ms_per_node_idle, ms_per_node_load,
+# fairy_threads}; arena.pool's measurement record carries it.
+LAST_FAIRY_MEASURE: dict = {}
+
+
 def measure_wave2_ms_per_node(nodes: int = 800, repeats: int = 3, *, flags: dict | None = None, **kw) -> float:
     """``measure_upstream_ms_per_node`` for the wave 2 binary with the wave 2 flags set (``flags``: overrides as for
     ``wave2_flag_options``), at level clocks of 60 s and 100 ms paces (``warm_ms`` passes through)."""
@@ -1336,13 +1341,23 @@ def measure_wave2_ms_per_node(nodes: int = 800, repeats: int = 3, *, flags: dict
     kw["options"] = {**wave2_flag_options(**(flags or {})), "SeatClocksMs": "60000 60000 60000 60000",
                      "SeatPaceMs": "100 100 100 100", "SeatElapsedMs": "0 0 0 0", **(kw.get("options") or {})}
     threads = os.environ.get("MEASURE_UNDER_FAIRY")
-    if threads:  # spec v8 3.2: load-true, measured while the Fairy team searches on its own cores
-        from arena.players.fairy import FairyLoad
+    if threads:  # spec v8 3.2: measured beside the Fairy team on its own cores, idle and searching (both recorded)
+        from arena.players.fairy import MEASURE_FAIRY_MODE_ENV, FairyLoad
 
-        with FairyLoad(threads=int(threads)) as load:
-            ms = measure_upstream_ms_per_node(nodes=nodes, repeats=repeats, **kw)
-        print(f"  measured under Fairy load ({threads} threads x 2 seats, {load.nodes} Fairy nodes)", flush=True)
-        return ms
+        mode = os.environ.get(MEASURE_FAIRY_MODE_ENV) or "idle"
+        if mode not in ("idle", "load"):
+            raise ValueError(f"{MEASURE_FAIRY_MODE_ENV}={mode!r}: idle or load")
+        got = {}
+        for m in ("idle", "load"):
+            with FairyLoad(threads=int(threads), search=(m == "load")) as load:
+                got[m] = measure_upstream_ms_per_node(nodes=nodes, repeats=repeats, **kw)
+            print(f"  ms/node {got[m]:.4f} with the Fairy team {'searching' if m == 'load' else 'idle'} ({threads} "
+                  f"threads x 2 seats, {load.nodes} Fairy nodes)", flush=True)
+        LAST_FAIRY_MEASURE.clear()
+        LAST_FAIRY_MEASURE.update({"mode": mode, "ms_per_node_idle": got["idle"], "ms_per_node_load": got["load"],
+                                   "fairy_threads": int(threads)})
+        print(f"  charged: {mode} (review finding 2: the games never run both sides at once)", flush=True)
+        return got[mode]
     return measure_upstream_ms_per_node(nodes=nodes, repeats=repeats, **kw)
 
 
