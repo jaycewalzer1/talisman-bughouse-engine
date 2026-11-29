@@ -39,13 +39,21 @@ DEFAULTS = {"k": 110, "base_ms": 60000, "part_pairs": 50, "max_games": 1700, "el
             "alpha": 0.05, "beta": 0.05, "seed_base": 9000, "rules": "real"}
 
 
-def gate2():
-    """The fork's hivemind.gate2 (llr, sprt_bounds, logistic): the one LLR implementation of the project."""
-    if W2_SRC not in sys.path:
-        sys.path.insert(0, W2_SRC)
-    from hivemind import gate2 as g
+_GATE2 = []
 
-    return g
+
+def gate2():
+    """The fork's hivemind.gate2 (llr, sprt_bounds, logistic): the one LLR implementation of the project, loaded from
+    its file (standard library only), so another `hivemind` package on the path (the main repo's .venv has
+    third_party/hivemind's) can never stand in for it."""
+    if not _GATE2:
+        from importlib import util
+
+        spec = util.spec_from_file_location("wave2_hivemind_gate2", os.path.join(W2_SRC, "hivemind", "gate2.py"))
+        module = util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _GATE2.append(module)
+    return _GATE2[0]
 
 
 def max_parts(settings: dict) -> int:
