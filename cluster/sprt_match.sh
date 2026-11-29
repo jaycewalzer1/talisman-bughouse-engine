@@ -7,7 +7,7 @@
 # (a cron, a watchdog loop or by hand) until OUT/done:
 #   bash cluster/sprt_match.sh OUT CANDIDATE.onnx CONTROL.onnx      # OUT under runs/, e.g. runs/h2h/cpuct_2p5
 #   .venv/bin/python cluster/sprt_match.py status OUT
-# A search-setting SPRT uses one network on both sides with other options: SPRT_CANDIDATE_KW='{"cpuct_init": 2.5}'.
+# A search-setting SPRT uses one network on both sides with other options: SPRT_CANDIDATE_KW='{"cpuct_init_permille": 2500}'.
 # Settings (recorded in OUT/config.json, written once; a later call with other settings is refused):
 #   SPRT_K (110, both sides' clock_k), SPRT_BASE_MS (60000), SPRT_PART_PAIRS (50: 100 games a job),
 #   SPRT_MAX_GAMES (1700, a whole number of parts), SPRT_ELO0 (0), SPRT_ELO1 (20), SPRT_ALPHA (0.05), SPRT_BETA (0.05),
