@@ -373,3 +373,70 @@ a state dump stops the trainer with a message.
 
 Not built: a stored prior in HDST (it would need an engine format change); end-of-game pocket/material aux heads
 (rank 7's second half).
+
+## 11. The two runs: strength1 and time1 (launchers, engine wait head in the loop)
+
+Both runs play stock upstream it13 under real bughouse rules only (docs/real_rules.md: any seat may wait at any time),
+start from it13 widened (WIDE=1, zero-init extra planes, so it plays as it13), and are thin wrappers of
+`cluster/launch_real_pilot.sh` (same preflight, build, chain, watchdog and incumbent arms as real1).
+
+| | strength1 (`cluster/launch_strength_run.sh`) | time1 (`cluster/launch_time_run.sh`) |
+|---|---|---|
+| Learns | move choice and evaluation | when to wait, how long to think |
+| Trainer | `--train-heads strength`: trunk, policy, value, arrivals; policy loss over non-pass actions | `--train-heads time --wait-head`: only the wait head and the think_gain head; trunk, policy, value and BatchNorm statistics frozen |
+| Think | off (no labels, no think policy) | `--think-labels --think-policy --think-weight 0.1` (as league1), `--think-timing` (THINK_TIMING=1, default), think check `tg_time1` first |
+| Wait head | none (`--engine-wait-head` stays false) | trained (`--wait-head`) and used by the engine (`--engine-wait-head true`) |
+| Gate | `--gate2-rule equal_first`: judged on the equal arm | `--gate2-rule time_first`: judged on the free arm, the equal arm must not drop |
+| Shared | `--real-rules --pace --league --league-shares 0.5,0,0.5 --league-fixed-model <it13 widened> --gate2 --gate2-game-rules real`; ITERS 3, GAMES_PER_ITER 10000, WORKERS 3, SEGMENT_GAMES 500, CHAIN 2, GPU_HOURS 130 each (more than 150 refused; both 260 < 300) | same |
+
+**League share.** `--league-shares 0.5,0,0.5` (self, past, fixed): half the self-play segments of every iteration
+are against the fixed opponent, half self against self, none against past generators. 10000 games / 500 = 20
+segments: 10 self, 10 fixed, the fixed ones cycling the default k list 80, 110, 160, 250, 400 (PFSP weights). A
+fixed-opponent game writes only our team's records, so the fixed share of the *records* is below one half.
+The fixed opponent is `--league-fixed-model` = the widened it13 (`$W2/engine/models/twin-s-clock-wide.onnx`, the
+same file and sha as the incumbent), not rl-loop's default `<lineage>-it0.onnx`: under WIDE=1 that is narrow it13,
+and the engine refuses it ("The opponent network must match the learner's inputs (wide or not)"). The Mac smoke
+found this; real1 never combined WIDE with the league. **Known gap:** that it13 plays inside our engine, not
+upstream's; only the gate2 arms (200 pairs, real rules) are against stock upstream it13.
+
+**Strength-plan items in strength1.** On: real rules, WIDE, pace, league, `--train-heads strength`. Off: KL anchor
+(`KL_ANCHOR=0.05` turns it on, `KL_ANCHOR_MODEL` sets the anchor; off by default until an integration smoke shows it
+working in rl-loop), playout cap (rank 2: only through `--search-balance`, which rl-loop refuses together with
+`--league/--pace`, so it cannot be on in this run at all), search options (4, 11, 12), q blend (5), surprise
+weighting (6), opponent-reply head (7), forced playouts (9), human data (10). `EXTRA` adds rl-loop flags for an
+ablation (under another RUN); flags either run fixes are refused, including abbreviations.
+
+**The engine side of the wait head in the loop** (fork `5edc683`, main `eb1dab2`), off by default:
+
+- `rl-loop --engine-wait-head true` (in `hivemind.wave2`, so `gate2 wave2-json` takes it too) sets
+  `Options.wait_head`. `engine_args()` then ends with `--wait-head true` for selfplay (every segment, both teams,
+  validation) and reanalyse (the think labels rebuild the options from the segment marker). The 100 ms tournament
+  match never gets it (`wave2.tournament_args`; the tournament command has no such option), so the it0 / generator
+  matches play without the head.
+- `as_dict()` lists `wait_head` only when true, so markers and `wave2.json` of every other run are unchanged.
+- Arena player option `wait_head` -> UCI `UseWaitHead` (`WAVE2_TIME_FLAGS`), sent only when true, refused at start-up
+  by a binary that does not advertise it. `gate2_match.sh` copies it from `wave2.json` into both arms' contender
+  options, so time1's candidate plays the equal and the free arm with its wait head. The incumbent (no `wait`
+  output) and the iteration-1 generator play as before.
+
+**One checkout, two runs.** The first launch pulls the main repo (refused while any job of yours is queued:
+ALLOW_BUSY=1 overrides) and BUILD=1 submits the build `lb_<RUN>` (moving the fork checkout to the pin). The second
+launch takes `BUILD_FROM=<first RUN>` (the build row of its `pilot_jobs.tsv`) or `BUILD_ID=<id>`; that path
+(`launch_real_pilot.sh BUILD_ID`) never pulls or moves the checkout, refuses a checkout off the pin or an rl-loop
+without the flags, checks the job with sacct (COMPLETED: no dependency; queued: afterok; failed/unknown: refused),
+makes the chain, the think check and the incumbent's arms wait on it, and writes its build row into the second
+run's `pilot_jobs.tsv` (the watchdog cancels the run if that build fails). Each run keeps its own run root, chain
+(`full_<RUN>`), workers, gate jobs and cap.
+
+```
+DRY_RUN=1 BUILD=1 bash cluster/launch_strength_run.sh                 # print everything
+BUILD=1 bash cluster/launch_strength_run.sh                           # on PACE: pull, build lb_strength1, chain
+BUILD_FROM=strength1 bash cluster/launch_time_run.sh                  # then: time1 waits on that build
+python3 cluster/league_pilot_status.py runs/full/strength1            # trend of the equal arm per iteration
+python3 cluster/league_pilot_status.py runs/full/time1                # trend of the free arm, equal beside it
+```
+
+Preflight of the pin (`cluster/wave2_engine.ref`, now `5edc683`): strength1 needs fork `474a4ea` and `625f97f`;
+time1 needs `474a4ea`, `4c82a8b`, `1c0cfde` and `5edc683`. Tests: `tests/cluster/test_strength_time_runs.py`
+(dry-run commands, the two-runs-one-build sequence against the fake Slurm, refusals), fork
+`tests/test_engine_wait_head.py`, main `arena/tests/test_wait_head_flag.py`.
