@@ -17,6 +17,11 @@ built on the first start, which the steady rate leaves out. Writes <out>/bench.j
                      the rate with the pipeline full, which a long segment approaches. null under 3 x PARALLEL games
   exit, engine (path + wave2-hivemind commit), model, config, wave2_extra, width, engine_args
 Exit 0 only when the engine exited 0 and played every game.
+
+Real-rules bench (cluster/real_selfplay_bench.sbatch, strength plan P0): --wave2-extra="<rl-loop flags>" in place of
+--config gives the segment those wave 2 flags (e.g. "--real-rules"), and --pace adds the engine's pace-mode options
+at hivemind.league's defaults (rl-loop --pace); bench.json then records "config": "custom" and "pace". Without them
+the command and bench.json are as before.
 """
 
 from __future__ import annotations
@@ -63,9 +68,22 @@ def engine_args(wave2_extra: str) -> list[str]:
     return [*selfplay.time_model_options("clock"), *options.engine_args()]
 
 
+def pace_args() -> list[str]:
+    """The engine's pace-mode options of rl-loop --pace at hivemind.league's defaults."""
+    from hivemind import league
+
+    parser = argparse.ArgumentParser()
+    league.add_arguments(parser)
+    return league.pace_args(parser.parse_args(["--pace"]))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--config", required=True, help="a name in cluster/wave2c_configs.py")
+    ap.add_argument("--config", default=None, help="a name in cluster/wave2c_configs.py")
+    ap.add_argument("--wave2-extra", default=None,
+                    help="rl-loop wave 2 flags in place of --config (e.g. \"--real-rules\"); config is then \"custom\"")
+    ap.add_argument("--pace", action="store_true",
+                    help="add the engine's pace-mode options at hivemind.league's defaults (rl-loop --pace)")
     ap.add_argument("--width", choices=tuple(MODELS), default="narrow")
     ap.add_argument("--games", type=int, default=150)
     ap.add_argument("--parallel-games", type=int, default=6)
@@ -74,6 +92,8 @@ def main(argv=None) -> int:
     ap.add_argument("--engine", type=Path, default=W2 / "engine" / "build-sp1" / "hivemind")
     ap.add_argument("--model", type=Path, default=None, help="default: engine/models/<it13 or wide>.onnx")
     args = ap.parse_args(argv)
+    if (args.config is None) == (args.wave2_extra is None):
+        ap.error("give one of --config and --wave2-extra")
     args.out = args.out.resolve()  # the engine runs in W2/engine: every path it gets must be absolute
 
     from hivemind.cli import selfplay
@@ -88,8 +108,8 @@ def main(argv=None) -> int:
     shutil.copyfile(source, model)
     sp1 = selfplay.one_worker_copy(model)
     selfplay.refresh_copy(model, sp1)
-    flags = config_extra(args.config)
-    extra = engine_args(flags)
+    flags = config_extra(args.config) if args.config is not None else args.wave2_extra
+    extra = engine_args(flags) + (pace_args() if args.pace else [])
     command = selfplay.engine_command(args.engine, sp1, args.games, args.seed, (args.out / "data").resolve(),
                                       (args.out / "games").resolve(), args.parallel_games, extra)
     print(" ".join(command), flush=True)
@@ -107,7 +127,7 @@ def main(argv=None) -> int:
     commit = subprocess.run(["git", "-C", str(W2), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     report = {**rates([t - start for t in finished], 0.0, end - start, args.parallel_games),
               "games_asked": args.games, "parallel_games": args.parallel_games, "exit": code,
-              "config": args.config, "wave2_extra": flags, "width": args.width, "engine": str(args.engine),
+              "config": args.config or "custom", "wave2_extra": flags, **({"pace": True} if args.pace else {}), "width": args.width, "engine": str(args.engine),
               "engine_commit": commit, "model": str(source), "engine_args": extra}
     (args.out / "bench.json").write_text(json.dumps(report, indent=1) + "\n")
     print(json.dumps(report))
