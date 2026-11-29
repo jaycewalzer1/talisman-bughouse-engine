@@ -5,7 +5,10 @@
 # Stops the full run (cluster/launch_full_run.sh) on failure, so GPU hours are not spent past a bad result. CPU only.
 # Every 30 minutes while a full_<RUN> job is left:
 #   crash    a full_<RUN> job FAILED or ran out of memory (the next job would repeat it)  -> cancel the chain
-#   gate     the last finished iteration scores under 0.40 against it13 (results.tsv vs_it13) -> cancel the chain
+#   gate     the last finished iteration scores under 0.40 against it13 (results.tsv vs_it13) -> cancel the chain;
+#            an iteration with a gate2 decision (runs/rl-itN/stages/gate2.done, rl-loop --gate2) whose candidate has
+#            an equal arm is read at that arm's score instead (equal pace, the run's rules) and counts even without
+#            a vs_it13 value; a run without gate2 reads vs_it13 as before
 #   pilot    the league pilot's engine build lb_<RUN> or think check tg_<RUN> FAILED, ran out of memory or timed out
 #            (the chain waits on them and would stay pending forever)                    -> cancel the chain
 #   shared   a job listed by id in RUN_ROOT/pilot_jobs.tsv (build, think_check rows; e.g. an exploit run's chain waits
@@ -190,11 +193,27 @@ while :; do
     wbad=$(sacct -n -X -u "$USER" -S "$SINCE" --name "sp_$RUN" -o JobID,State | grep -cE 'FAILED|OUT_OF_ME' || true)
     if [ "$wbad" -ge 3 ]; then cancel "$wbad self-play workers failed"; break; fi
     tsv="$ROOT/results.tsv"
-    if [ -f "$tsv" ] && $PY -c '
-import csv, sys
-rows = [r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t") if r.get("vs_it13")]
-sys.exit(0 if rows and float(rows[-1]["vs_it13"]) < 0.40 else 1)' "$tsv"; then
-      cancel "last iteration under 0.40 vs it13: $(tail -1 "$tsv")"; break
+    # Exit 0 = cancel; a gate2 verdict prints its own reason, the 100 ms one prints nothing (the old message).
+    if [ -f "$tsv" ] && gate=$($PY -c '
+import csv, json, os, sys
+def equal(it):
+    try:
+        g = json.load(open(os.path.join(sys.argv[2], it, "stages", "gate2.done")))
+        return float(g["candidate"]["equal"]["score"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+rows = [(r, equal(r.get("iteration") or "")) for r in csv.DictReader(open(sys.argv[1]), delimiter="\t")]
+rows = [(r, e) for r, e in rows if e is not None or r.get("vs_it13")]
+if not rows:
+    sys.exit(1)
+r, e = rows[-1]
+if e is None:
+    sys.exit(0 if float(r["vs_it13"]) < 0.40 else 1)
+if e < 0.40:
+    print("%s gate2 equal arm under 0.40 vs it13: %.3f (100 ms vs_it13 %s)" % (r["iteration"], e, r.get("vs_it13") or "n/a"))
+    sys.exit(0)
+sys.exit(1)' "$tsv" "$ROOT/runs"); then
+      cancel "${gate:-last iteration under 0.40 vs it13: $(tail -1 "$tsv")}"; break
     fi
   fi
   if [ $((SECONDS - start)) -ge "$LIFE_S" ]; then
