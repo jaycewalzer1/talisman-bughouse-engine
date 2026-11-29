@@ -1119,3 +1119,57 @@ stall checks are candidates; not traced). This is the same kind of load dependen
 * As before: the 4-worker `SearchBalanceSelfPlay` failure, the 8 bsdtar failures and the search-balance end-to-end
   test.
 * Build dir added in this check: `engine/build-x8-1w` (one search worker, only the `hivemind` target built).
+
+### 15.6 Audit of 2026-11-29: outcome per finding
+
+Fifteen findings (several duplicates, grouped here). Fork `talisman/wave2` `366ad78`, `5fcfb5b` (pin `e2686a5`);
+main `custom-engine` `bc9405b` .. `e2686a5`. No C++ changed, so no engine rebuild. Nothing pushed, nothing on PACE.
+
+| # | Finding | Outcome | Commit |
+|---|---|---|---|
+| 1, 7, 13 | `league_pilot_status.py` trend chains steps through rejected candidates; "steady" judged on the last candidate and, under `time_first`, the free arm only | **fixed**: each candidate's step is measured against its iteration's generator (start or last promoted); "steady" is the promoted lineage (last generator above the start, no lineage drop, and under `time_first` no significant equal-arm drop start -> last generator); no promotion at all reads "not steady"; rejected candidates that dropped are listed apart. Tests: `tests/cluster/test_trend_status.py` (the audit's three scenarios) | `bc9405b` |
+| 2, 14 | launchers promote on `d >= 0` (`--gate2-promote-z 0`), so a no-effect candidate promotes about half the time | **fixed as a knob, decision open**: `GATE2_PROMOTE_Z=Z` passes `--gate2-promote-z Z` (refused through EXTRA); the default stays 0 (rl-loop's, as strength1 under `equal_first`), and both launchers now print "d >= 0 promotes: a promotion is not evidence of a gain". Whether strength1/time1 should run with 1.0 or 1.645 is the user's call | `53008eb` |
+| 3, 9 | `--train-heads strength` leaves the pass-vs-move split free | **fixed** (behind `--pass-anchor-weight W`, on in strength1 at 1 via `PASS_ANCHOR`): a binary KL holding each board's P(pass) at the iteration's generator (`--pass-anchor-model`, default `--init`). Measured below | fork `366ad78`, `5fcfb5b`; main `a80c0b1` |
+| 4 | non-pass renormalisation gives near-all-pass rows full weight | **fixed** (behind `--non-pass-mass-weight`, on in strength1 via `MASS_WEIGHT=1`): each policy row weighted by `1 - target[pass]` | fork `366ad78`; main `a80c0b1` |
+| 5 | wrappers check pin ancestry before fetching the fork | **fixed**: both fetch `fork talisman/wave2` (else origin) when the pin is missing, then say "not in" instead of a wrong "does not contain". Test with a clone lacking the pin | `3d58550` |
+| 6 | watchdog's absolute 0.40 equal floor | **fixed behind a flag**: `EQUAL_FLOOR=relative[:M]` -> floor min(0.40, start - M), start = rl-it1's incumbent equal score, M 0.10; default unset is the old 0.40; strength1/time1 set `relative` (`EQUAL_FLOOR=abs` restores 0.40). The real-rules incumbent score is still unmeasured | `53008eb` |
+| 8 | `sprt_match.sh` under real rules gives the engines no real-rules options | **fixed**: under `SPRT_RULES=real` both kw get rl-loop `--real-rules`'s options where unset (as `launch_final_match.sh REAL_RULES=1`); a kw setting one otherwise, or the hybrid, is refused. A match dir started before this commit is now refused as "other settings" (its games used the v3 tree), which is intended | `83cbd74` |
+| 10 | ranks 2, 9, 10 unreachable from rl-loop | **fixed**: rl-loop `--human-data/--human-weight/--human-fraction` and an allowlisted `--selfplay-engine-args` (playout cap `--deep-*/--fast-*/--cap-seed-salt`, `--forced-playouts-*`, `--policy-target-pruning`) on every non-validation segment, recorded in the segment marker, checked against the engine's `--help`; refused with `--search-balance` and `--think-labels`. Only the command lines are tested (fake engine); no self-play under league/pace with a cap or forced playouts was run, and steps under a fixed cap still follow the `positions` rule | fork `366ad78` |
+| 11 | `--human-data` rows teach "never wait" | **fixed**: human rows (source 2) always have the pass out of the policy loss (`human_non_pass`); every other row is passed through `torch.where` unchanged; `--human-data` with `--train-heads time` refused. Test: no pass-logit gradient from human rows under `all` | fork `366ad78` |
+| 12 | TensorRT `wait` binding never checked before time1's gate | **fixed as a check, TensorRT itself still unrun**: `think_gain_check.sbatch WAIT_PROBE=1` (time1's `tg_` sets it): zero-wait network = it13 (offsets 0, value/WDL/priors within TOL, UseWaitHead on and off), a random wait probe vs ONNX Runtime on the engine's planes, UseWaitHead moves the pass prior the offset's way. Run here on `build-x8` (ONNX Runtime), 10 positions: all 8 checks PASS (probe offset error 0.011, tol 0.02). It first runs on TensorRT as `tg_time1` | `4318556` |
+| 15 | cap cancels pending jobs only; 260 < 300 not guaranteed | **fixed behind a flag**: `CAP_CANCEL_RUNNING=1` (on in both launchers) cancels running chain, workers, gate2 arms, think check, build, monitor and anchor jobs at the cap, so spend stops within one 30-minute poll; default 0 as before. The work in flight at the cap is lost | `53008eb` |
+
+Pass-split measurement (finding 3; scratchpad `passdrift/`): `distill-train --train-heads strength`, 40 steps,
+batch 64, lr 1e-4 / trunk 5e-5, from the strength1 smoke generator (`runs/smoke_ts/strength1s/artifacts/twin-s-clock-w2w/best.pt`)
+on its it1 search chunks (299 positions), CPU. Mean P(pass) of the eval-mode network (the one the engine plays), on
+boards where the pass and a move are legal:
+
+| Network | train positions A / B | val positions (243) A / B |
+|---|---|---|
+| generator | 0.132 / 0.255 | 0.159 / 0.380 |
+| strength, no anchor | 0.062 / 0.176 | 0.065 / 0.254 |
+| + `--pass-anchor-weight 1` (kept) | 0.128 / 0.260 | 0.124 / 0.310 |
+| + weight 10 | 0.129 / 0.250 | 0.119 / 0.290 |
+| + weight 1 and `--non-pass-mass-weight` | - | 0.123 / 0.310 |
+| tried, dropped: reference in the model's mode (BN momentum 0) | 0.061 / 0.171 | 0.058 / 0.230 |
+| tried, dropped: the model's eval-mode logits in the term | 0.091 / 0.214 | 0.100 / 0.289 |
+
+Most of the unanchored drift is in the eval-mode network (with batch statistics the split barely moved: 0.080 ->
+0.085 on val board A), i.e. it comes with the BatchNorm running statistics. The kept form (eval-mode reference
+against the training model) holds the split on the trained positions; on unseen positions it removes about half
+to two thirds of the drift on this 299-position set. How much remains at PACE scale (thousands of steps, 10,000
+games) is not measured; strength1's equal arm can still carry some change in time use. The KL anchor
+(`--kl-anchor-weight`) has the same eval-reference / train-model pairing; not changed.
+
+Suites after the fixes (load 5-7): main `.venv/bin/python -m pytest -q arena/tests tests/cluster` at pin `e2686a5`:
+813 passed, 1 skipped, 163 s. Fork `uv run --offline pytest -q tests` at `5fcfb5b`: 624 tests, 616 passed, 8 failed,
+365 s: the 8 known bsdtar `--compare` failures (6 `tests/data/test_archive.py`, 2 `tests/test_cli_rl_loop.py`);
+`test_a_challenger_plan_runs_end_to_end` passed this time. Both launchers'
+`DRY_RUN=1` (strength1 with `BUILD=1`, time1 with `BUILD_FROM=strength1`): exit 0; strength1's WAVE2_EXTRA ends
+`--train-heads strength --pass-anchor-weight 1 --non-pass-mass-weight`; both print "watchdog: cap cancels running
+jobs on, equal floor relative; gate2 promote z 0 (d >= 0 promotes ...)". C++ suite not rerun (no C++ change).
+
+Still open: the promote-z choice (2, 14); the real-rules incumbent equal score (6); TensorRT run of the wait probe
+(12, first as `tg_time1`); residual pass drift at scale (3); self-play with `--selfplay-engine-args` under
+league/pace on a real engine (10); `NEW_WATCHDOG=1` relaunches through `launch_full_run.sh` do not carry
+`EQUAL_FLOOR` / `CAP_CANCEL_RUNNING` unless set again (the watchdog's own 24 h handover does).
