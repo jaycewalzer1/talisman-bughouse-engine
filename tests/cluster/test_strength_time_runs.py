@@ -193,3 +193,26 @@ def test_the_first_launch_does_not_pull_under_queued_jobs(runs):
         r = subprocess.run(["bash", which], env={**env, "BUILD": "1"}, capture_output=True, text=True, cwd=REPO)
         assert r.returncode == 1 and "jobs of yours are queued (full_other )" in r.stderr, r.stderr
         assert "code:" not in r.stdout  # stopped before the pull and the pilot
+
+
+@pytest.mark.parametrize("which, pilot_var", [(STRENGTH, "STRENGTH_PILOT"), (TIME, "TIME_PILOT")])
+def test_the_pin_is_fetched_into_the_fork_clone_before_its_ancestry_check(runs, tmp_path, which, pilot_var):
+    """audit 2026-11-29: on PACE the fork clone has not fetched a new pin when the wrapper checks its ancestry; the
+    wrapper fetches it first (as the pilot does), instead of refusing with 'does not contain'."""
+    pin = head()
+    clone = tmp_path / "w2clone"
+    git = lambda *a: subprocess.run(["git", "-C", str(clone), *a], capture_output=True, text=True, check=True)
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    old = subprocess.run(["git", "-C", W2, "rev-parse", "HEAD~1"], capture_output=True, text=True).stdout.strip()
+    git("fetch", "-q", W2, f"{old}:refs/heads/old")
+    git("remote", "add", "fork", W2)
+    assert subprocess.run(["git", "-C", str(clone), "cat-file", "-e", f"{pin}^{{commit}}"]).returncode != 0
+    (runs.tmp / "ref").write_text(pin + "\n")
+    stub = script(tmp_path / "pilot.sh", "echo pilot-called")
+    r = runs.run(which, BUILD=1, PILOT_W2=clone, PILOT_PULLED=1, **{pilot_var: stub})
+    assert r.returncode == 0 and "pilot-called" in r.stdout and "does not contain" not in r.stderr, r.stderr
+    git("cat-file", "-e", f"{pin}^{{commit}}")
+    # a pin no remote has: a plain "not in" message, not a wrong ancestry refusal
+    (runs.tmp / "ref").write_text("0" * 40 + "\n")
+    r = runs.run(which, BUILD=1, PILOT_W2=clone, PILOT_PULLED=1, **{pilot_var: stub})
+    assert r.returncode == 1 and "is not in" in r.stderr and "does not contain" not in r.stderr, r.stderr

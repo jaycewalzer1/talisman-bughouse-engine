@@ -97,6 +97,13 @@ fi
 
 # ------------------------------------------------------------------ pin
 pin=$(tr -d '[:space:]' < "$REF")
+# The fork is its own clone that the main-repo pull does not update: fetch the pin before checking its ancestry
+# (as launch_real_pilot.sh does, which would only fetch after these checks).
+if ! git -C "$W2" cat-file -e "$pin^{commit}" 2>/dev/null && [ "$DRY_RUN" != 1 ]; then
+  git -C "$W2" fetch -q fork talisman/wave2 2>/dev/null || git -C "$W2" fetch -q origin 2>/dev/null || true
+fi
+git -C "$W2" cat-file -e "$pin^{commit}" 2>/dev/null \
+  || { echo "the pin $pin ($REF) is not in $W2: git -C $W2 fetch fork talisman/wave2" >&2; exit 1; }
 for need in $TIME_NEED; do
   if ! git -C "$W2" merge-base --is-ancestor "${need%%:*}" "$pin" 2>/dev/null; then
     echo "refused: the pin $pin ($REF) does not contain ${need%%:*} (${need#*:}); time1 needs it" >&2
