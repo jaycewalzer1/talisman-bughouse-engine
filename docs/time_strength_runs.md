@@ -282,3 +282,45 @@ net's pass share of the root visits is higher; `uci` lists UseWaitHead and setop
 heads agent's real wide it13 with fresh heads, the UCI `policy` priors are identical with and without its `wait`
 output (switch on); the probe's start-position pass prior goes from 0.104 to 0.699 with the switch (odds x e^3);
 a 2-game self-play smoke with `--wait-head true` runs and reports the output.
+
+## 9. Gate rule, status trend and cluster harness (main repo cluster/, fork gate2.py)
+
+**Gate rule `time_first`** (fork `hivemind.gate2.decide --rule time_first`, rl-loop `--gate2-rule time_first`, the time1
+run): promote only when the free arm gains (`d - z SE >= --gate2-min-gain`, z `--gate2-promote-z`, defaults 0 and 0)
+and the equal arm does not drop (d < -0.02 and d + 1.645 SE < 0 refuses), with both arms merged on both sides and at
+least `--gate2-min-pairs` shared pairs each. The reason string reads like `equal_first`'s:
+`promoted [time_first]: free d - 0 SE +0.025 (>= 0); equal d +0.000 SE 0.000 no drop; equal d ... over N pairs, free ...`.
+The marker's `rule` holds `free_d_low`, `free_gain`, `equal_d`, `equal_se`, `equal_drop` and `equal`. Refused with
+`--exploit`. strength1 keeps `equal_first`. `cluster/launch_real_pilot.sh` takes `GATE2_RULE=time_first`, and the
+watchdog's 0.40 floor reads the equal arm under it as under `equal_first`.
+
+**Trend** (`cluster/league_pilot_status.py`, `cluster/pilot_status.py`; shown for any rule but `sum`, or with `--trend`):
+one row for it1's incumbent (the start, it13 widened) and one per iteration, all for the judged arm (free under
+`time_first`, else equal). Each row gives the candidate's score vs upstream-it13 with its 95% range and pairs, then
+the step from the row before. The step is paired over the pairs both networks played (same seeds and openings): d, SE,
+"rose" (d > 0) and DROP (the gate's own test). Then come the gate's d vs its incumbent and the promotion. The last line
+is `overall: start -> itN d .. SE ..; rose in a of b steps; significant drops: ..; steady | not steady`. Steady means
+the last row is above the start and no step dropped significantly.
+
+**Head-to-head SPRT** (`cluster/sprt_match.sh OUT CANDIDATE.onnx CONTROL.onnx`, `cluster/sprt_match.py status OUT`):
+candidate vs control, both our engine (pool contender vs `wave2-self`), warm-measured, both at clock_k `SPRT_K` (110),
+no think head, `SPRT_RULES=real` by default. It plays parts of `SPRT_PART_PAIRS` (50) pairs, `SPRT_INFLIGHT` (4) at a
+time. After each part, in order, it looks with the fork's `gate2.llr` on the pentanomial pair scores ([0, 20]
+logistic Elo, alpha = beta = 0.05, bounds +-2.944). It stops at a bound or at `SPRT_MAX_GAMES` (1700), and the cap
+counts as a reject. Once decided it cancels its leftover jobs. A search-setting test uses one network on both sides
+with `SPRT_CANDIDATE_KW` (e.g. `{"cpuct_init_permille": 2500}`). The P0 harness check (it13 in our engine vs itself)
+is the same network on both sides with no options. Note: the exact GSPRT LLR at [0, 20] grows at most about 0.056 a
+pair, so even a sweep needs about 53 pairs to accept.
+
+**Final match**: `REAL_RULES=1 bash cluster/launch_final_match.sh` plays `RULES=real`, writes `rules.json` and puts
+every wave2 engine on the engine's real rules (an option that sets an invented rule is refused). The default is v3
+as before.
+
+**P0 jobs**: `cluster/real_selfplay_bench.sbatch` gives real-rules self-play games per GPU-hour on the wide net (the
+rl-loop segment command under `--real-rules --pace`, `bench.json` under `runs/cluster/real_selfplay_bench/wide`).
+`cluster/twin_m_probe.sbatch` gives the warm ms/node of an untrained twin-m vs twin-s wide in the wave 2 build
+(`probe.json`: `ratio_to_base`, `within_bar` at 1.2). Both have `DRY_RUN=1`.
+
+Known gap (not fixed here): it13 as a fixed league opponent in self-play runs inside our engine, not upstream's, so
+self-play's "vs it13" is not the gate's stock-upstream it13. The gate2 arms are the only per-iteration score against
+stock upstream it13.
