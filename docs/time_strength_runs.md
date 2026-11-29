@@ -324,3 +324,52 @@ rl-loop segment command under `--real-rules --pace`, `bench.json` under `runs/cl
 Known gap (not fixed here): it13 as a fixed league opponent in self-play runs inside our engine, not upstream's, so
 self-play's "vs it13" is not the gate's stock-upstream it13. The gate2 arms are the only per-iteration score against
 stock upstream it13.
+
+## 10. Strength plan extras: ranks 5, 6, 7 and the seed-only null arm (fork Python)
+
+All off by default. With every flag below at its default, the trainer command, the train marker, the files and
+the exported network are as before (fork `tests/test_trainer_extras.py`, parity against fork `1c0cfde`). Code:
+fork `src/hivemind/trainer_extras.py` (rl-loop hooks), `src/hivemind/distill/opp_reply.py` (labels, dataset),
+`src/hivemind/distill/train.py`, `src/hivemind/architectures/twin_board.py`.
+
+| rl-loop flag | distill-train flag | Default | What it does |
+|---|---|---|---|
+| `--search-q-blend L` | `--search-q-blend L` | 0 (off) | Rank 5. WDL target of search rows with a policy and a result = (1 - L) outcome + L root-Q WDL (win (1 + q) / 2, loss (1 - q) / 2). Validation keeps the outcome. rl-loop refuses an iteration whose search balance plan also passes `--search-q-blend` |
+| `--surprise-weight S` | `--surprise-weight S` [`--surprise-prior PT`] | 0 (off) | Rank 6. Search rows (source 1) that carry a policy get loss weight (1 - S) + S KL_i / mean KL over the batch's such rows; every other row 1. Fast playout-cap records carry no policy, so only full-search rows are weighted. A weighted mean within each source, so the mean weight is 1; validation is unweighted |
+| `--opp-reply-head` [`--opp-reply-weight W`] | same | off; W 0.15 when on | Rank 7. Training-only opponent-reply policy head, never in the ONNX |
+| `--train-seed S` | (`--seed S`) | the iteration number | Null arm: the trainer's seed is S. A seed-only retrain is the same command with another S (or `hivemind train --seed S` for one retrain) |
+
+When any of these is on, the train marker gets `extras_trainer_args` (the trainer flags) and `train_seed`.
+`--opp-reply-head` and `--surprise-weight` are refused with `--train-heads time`. They work with `--train-heads
+strength` (the KL in surprise weighting then uses the non-pass targets, like the policy loss).
+
+**Surprise prior.** HDST v3 stores no network prior, so the prior is recomputed: one extra frozen forward per batch
+of `--surprise-prior` (default `--init`; in rl-loop that is the iteration's starting checkpoint, the generator,
+whose raw policy was self-play's prior). Known approximation: replay rows from older iterations are scored
+against the current generator's prior, not the one that searched them. The engine's policy temperature is not
+applied (softmax at temperature 1). It weights rows, it does not resample them (KataGo resamples); in expectation
+that is the same mix.
+
+**Opponent-reply head.** Twin-board variant key `opp_reply_head`: a second policy head (same shape as the policy
+head, 4672 entries per board, board-swap equivariant), built after every other module so the other weights
+initialise as without it. `forward(x)` is unchanged (same signature and outputs, so the ONNX traces byte for
+byte as before); the trainer calls `forward_with_opp_reply(x)`. `distill.train.export` loads every checkpoint
+with `opp_reply_head=False`, so the play network, its outputs and ms/node are the same with or without the head
+(test: a headed checkpoint and the same one without the head export to identical bytes). A checkpoint keeps the
+head across iterations (`load_twin_board_checkpoint` default keeps it).
+
+Label, for a record of team T and a board X that T is on turn on with a policy: the search policy on X of the
+first later record of the same game whose team is not T and whose seat on X is on turn. If that record has no
+policy (a fast record), the board is unlabelled; a later record is never used instead. On-turn comes from the
+colour plane (channel 25 of each 39-plane block, checked equal to "has a policy" on every int-shared record).
+Team and game per record come from the segment's `seat_clocks.tsv` (every seat-clock game) or else
+`states.jsonl`; either must list exactly the chunk dir's records. League games write only our records, so they get
+no labels. The label is in the opponent's own frame (one fixed flip of ours, whatever T's colour). Loss:
+cross-entropy over all 4672 entries (the opponent's legal set is not known at our record), mean over labelled
+boards, weight W on every source (only search rows have labels). The trainer writes
+`opp_reply_labels.npz` next to the chunks of every `--search-data`, `--replay-data` and `--search-val` dir that
+lacks one, or `python -m hivemind.distill.opp_reply labels DIR...` does it beforehand. A dir without seat rows or
+a state dump stops the trainer with a message.
+
+Not built: a stored prior in HDST (it would need an engine format change); end-of-game pocket/material aux heads
+(rank 7's second half).
