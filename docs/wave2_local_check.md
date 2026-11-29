@@ -970,3 +970,31 @@ Both chains' environment: `GATE2_RULES=real FAIRY_RULES=real`.
   xfairyr and their status commands. The false "equal clock" wording in `docs/wave2_tests.md` line 4 and
   `cluster/launch_checks.sh` line 188 is not fixed.
 * The 4-worker `SearchBalanceSelfPlay` failure and the 8 bsdtar failures are older than this round.
+
+### 14.6 Review of the round (two reviewers, 13 findings)
+
+Each finding was checked against the code. Fork commits on `talisman/wave2` (`7e4c083` ..`57f90d7`), main commits on
+`custom-engine`, pin `527bf4c` (`cluster/wave2_engine.ref` = `57f90d7`). Nothing pushed, nothing on PACE.
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1, 8 | full_run_watchdog reads the gate2 equal arm for every `--gate2` run (league1, xit13a, xfairya changed their cancel rule without a flag; message says "vs it13") | **fixed** `9ecc909`: the equal arm is read only when gate2.done's settings name rule `equal_first` or `sprt` and it is not an `--exploit` gate (a run launched with `--gate2-rule`); every other run reads vs_it13 as before `a8881bc`. Message: "vs the gate2 pool" |
+| 2 | Under `--real-rules` the Fairy segments' rules come only from an inherited FAIRY_RULES | **fixed** fork `ba1263c`: the exploit plan's segment env carries `FAIRY_RULES=real` under `--real-rules` (it overrides the inherited env); without the flag the plan is as before |
+| 3 | equal_first / sprt: a short or unshared candidate free arm never blocks | **fixed** fork `66c3b77`: blocks when the candidate's free pairs are under min_pairs, or under min_pairs are shared with an incumbent arm that has them; the incumbent alone short is a note (NEW-2) |
+| 4 | SPRT eps regularization shrinks the LLR by ~40% on narrow differences | **not real (by design)**: the reviewer's -9.77 is the LLR on the observed support only. The GSPRT over the nine-outcome support lets mass sit on unobserved outcomes at no cost; eps 1e-3, 1e-6, 1e-9, 1e-12 give -5.8369, -5.8393, -5.8393, -5.8393, so eps is not the cause, -5.84 is the full-support GLR. Restricting to observed outcomes would overstate evidence both ways (more false promotions too). Power at 200 pairs stays low (14.5) |
+| 5, 9 | `--real-rules --gate2` accepted with the gate's games on v3 | **fixed** fork `3b000a9` (parser.error) and main `b893c76` (launch_exploit_scale REAL_RULES=1 refuses to continue a recorded run without `--gate2-game-rules real`; fixtures record what the pilot writes) |
+| 6 | status scripts read only `--gate2-rule X`, not `--gate2-rule=X` | **fixed** `844b861` (`rule_values`, both forms, last one counts) |
+| 7 | real profile: no drop reset, but the repetition key ignores the pockets | **left open**, the user's call: OTB 2.2b (re-read today) says "any identical position ... on the chessboard at least three times", which supports board only; FIDE 9.2's "same possible moves" would include the pockets. Recorded as open item 3 in docs/real_rules.md (`406d67d`). The date: 46d089c is 22:06 PST 11-28 = 01:06 EST 11-29, consistent with the user's time zone; the decision itself is not in this session and was not traced |
+| 10 | `"rules": "real"` names a profile whose meaning changed (46d089c) | **fixed** `3e6d27a`: real net dirs record `"rules_rev"` (`arena.sim.REAL_RULES_REV` = 2); a dir without it or with another is refused, reuse compares it; v3 settings unchanged. Consequence: real-rules net dirs made before this (e.g. rescore_real's on PACE, if any) are refused by the new script, not mixed |
+| 11 | launcher guards miss argparse abbreviations | **fixed** fork `57f90d7` (`wave2.from_args` refuses, after argparse resolved them, any switch that undoes `--real-rules` or sets a hybrid mode) and main `bbb2be5` (launch_real_pilot refuses prefixes of fixed flags). launch_exploit_pilot's regex still matches exact spellings only: an abbreviation now passes its launch-time check and is refused by rl-loop at the first job start (the watchdog's crash rule then cancels the chain) |
+| 12 | status output for a sum run gains a "gate2 rule sum" line and JSON keys | **not real** as a defaults break: a read-only display, not a run's commands, markers or files; JSON consumers (gpu_budget.py, launch_exploit_scale.sh) read named keys. The report's "called exactly as before" was about the provisional decide call, which is unchanged |
+| 13 | paired_counts rounds off-grid pair differences silently | **fixed** fork `d0e7e20`: off_grid(); paired_counts raises; sprt() returns "invalid" (never promotes), decide names it. equal_first and sum still read the raw values (unchanged) |
+
+Suites after the fixes (under `nice -n 10`, load 25-30, both suites at once):
+
+| Check | Result |
+|---|---|
+| Files touched first: test_gate2, test_wave2_training, test_rl_loop_gate2 (game_rules), test_rl_loop_exploit (fairy); main test_full_run_watchdog_gate, test_real_pilot + test_gate2_match, test_gate_rule_status + test_league_pilot + test_pilot_status, test_exploit_scale | all passed (27, 51, 6+1, 4; 11, 41, 7 / 41, 14) |
+| Main `arena/tests tests/cluster` (at `527bf4c`) | 695 passed, 1 skipped, 0 failed, 587 s |
+| Fork Python `uv run --offline pytest -q tests` (`57f90d7`) | 506 tests: 497 passed, 9 failed, 3270 s: the 9 known (6 `tests/data/test_archive.py`, 2 `tests/test_cli_rl_loop.py` bsdtar `--compare`; `test_a_challenger_plan_runs_end_to_end`) |
+| C++ | not run: no engine change in `7e4c083..57f90d7` |
