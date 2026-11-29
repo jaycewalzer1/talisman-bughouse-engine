@@ -18,9 +18,9 @@ ENGINE_OPTIONS = "--durative-tree --sit-plane --fifty-move-draw --pace-k-min --o
 LOOP_OPTIONS = ("--real-rules --wide --pace --league --think-labels --gate2 --gate2-rule --gate2-game-rules "
                 "--train-heads --wait-head --engine-wait-head")
 STRENGTH_FLAGS = ("--real-rules --pace --league --gate2 --gate2-rule equal_first --gate2-game-rules real "
-                  "--league-shares 0.5,0,0.5 --train-heads strength")
+                  "--league-shares 0.5,0,0.5 --league-fixed-model {FIXED} --train-heads strength")
 TIME_FLAGS = ("--real-rules --pace --league --think-labels --think-policy --think-weight 0.1 --gate2 --gate2-rule "
-              "time_first --gate2-game-rules real --league-shares 0.5,0,0.5 --train-heads time --wait-head "
+              "time_first --gate2-game-rules real --league-shares 0.5,0,0.5 --league-fixed-model {FIXED} --train-heads time --wait-head "
               "--engine-wait-head true --think-timing")
 BEFORE_ENGINE_WAIT_HEAD = "6d3f93d"  # the fork before rl-loop --engine-wait-head
 
@@ -32,6 +32,8 @@ class Runs(Pilot):
         super().__init__(tmp)
         self.engine(ENGINE_OPTIONS)
         self.loop(LOOP_OPTIONS)
+        self.S = STRENGTH_FLAGS.format(FIXED=tmp / "wide.onnx")
+        self.T = TIME_FLAGS.format(FIXED=tmp / "wide.onnx")
         for key in ("KL_ANCHOR", "KL_ANCHOR_MODEL", "LEAGUE_SHARES", "THINK_TIMING", "BUILD_ID", "BUILD_FROM",
                     "DRY_BUILD_LINE", "STRENGTH_PILOT", "TIME_PILOT"):
             self.env.pop(key, None)
@@ -63,7 +65,7 @@ def test_strength_dry_run(runs):
     chain = chain_lines(r.stderr, "strength1")
     assert len(chain) == 2
     assert chain[0].startswith(f"DRY_RUN env MAX_ITER=3 RUN=strength1 RUNS_DIR={runs.runs} WIDE=1 ITERS=2 "
-                               f"GAMES_PER_ITER=10000 WAVE2_EXTRA={STRENGTH_FLAGS} WORKERS=3 SEGMENT_GAMES=500 sbatch")
+                               f"GAMES_PER_ITER=10000 WAVE2_EXTRA={runs.S} WORKERS=3 SEGMENT_GAMES=500 sbatch")
     assert "-J lb_strength1 " in r.stderr and "tg_strength1" not in r.stderr
     assert "gpu_hours 130" in r.stdout and "--kl-anchor" not in r.stdout and "--think" not in r.stdout
     assert "--engine-wait-head" not in r.stdout and "--wait-head" not in r.stdout
@@ -80,7 +82,7 @@ def test_strength_kl_anchor_and_extra(runs, tmp_path):
     r = runs.run(STRENGTH, DRY_RUN=1, BUILD=1, KL_ANCHOR="0.05", KL_ANCHOR_MODEL=anchor, RUN="strength1kl",
                  EXTRA="--surprise-weight 0.5")
     assert r.returncode == 0, r.stderr
-    flags = f"{STRENGTH_FLAGS} --kl-anchor-weight 0.05 --kl-anchor-model {anchor} --surprise-weight 0.5"
+    flags = f"{runs.S} --kl-anchor-weight 0.05 --kl-anchor-model {anchor} --surprise-weight 0.5"
     assert f"WAVE2_EXTRA={flags} WORKERS=3" in chain_lines(r.stderr, "strength1kl")[0]
     assert "KL anchor 0.05, EXTRA --surprise-weight 0.5" in r.stdout
 
@@ -89,12 +91,12 @@ def test_time_dry_run(runs):
     r = runs.run(TIME, DRY_RUN=1, BUILD=1)
     assert r.returncode == 0, r.stderr
     chain = chain_lines(r.stderr, "time1")
-    assert len(chain) == 2 and f"WAVE2_EXTRA={TIME_FLAGS} WORKERS=3" in chain[0]
+    assert len(chain) == 2 and f"WAVE2_EXTRA={runs.T} WORKERS=3" in chain[0]
     assert "-J lb_time1 " in r.stderr and "-J tg_time1 " in r.stderr
     assert "trend of the judged free arm" in r.stdout
     r = runs.run(TIME, DRY_RUN=1, BUILD=1, THINK_TIMING=0, RUN="time1b")
     assert r.returncode == 0, r.stderr
-    assert f"WAVE2_EXTRA={TIME_FLAGS.replace(' --think-timing', '')} WORKERS=3" in chain_lines(r.stderr, "time1b")[0]
+    assert f"WAVE2_EXTRA={runs.T.replace(' --think-timing', '')} WORKERS=3" in chain_lines(r.stderr, "time1b")[0]
 
 
 def test_second_launch_waits_on_the_first_build_dry(runs):
@@ -131,7 +133,7 @@ def test_two_runs_one_checkout_one_build(runs):
     assert (runs.runs / "time1" / "pilot_jobs.tsv").read_text() == f"build\t{b}\nthink_check\t{t}\n"
     assert f"shared build {b}: PENDING, waiting on it" in r2.stdout
     env = dict(l.split("=", 1) for l in (runs.calls / "launch_env_time1").read_text().splitlines())
-    assert env["WAVE2_EXTRA"] == TIME_FLAGS and env["GPU_HOURS"] == "130" and env["ITERS"] == "3"
+    assert env["WAVE2_EXTRA"] == runs.T and env["GPU_HOURS"] == "130" and env["ITERS"] == "3"
     assert head() == before
 
 

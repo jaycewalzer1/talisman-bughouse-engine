@@ -8,7 +8,8 @@
 #   RUN time1, WIDE=1 (it13 widened), ITERS=3, GAMES_PER_ITER=10000, WORKERS=3, SEGMENT_GAMES=500, CHAIN=2 (2 iterations a job),
 #   GPU_HOURS=130 (the watchdog's cap; strength1 + time1 at their defaults = 260 < 300; more than 150 is refused)
 #   PACE=1 (--pace), LEAGUE=1 (--league) with --league-shares 0.5,0,0.5: half the self-play segments are against the
-#     fixed opponent (the lineage's it0 = it13 widened) at the default k list 80,110,160,250,400 (cycled, PFSP
+#     fixed opponent (--league-fixed-model: it13 widened, WIDE_ONNX, the same file as the incumbent; the lineage's
+#     it0 is narrow it13, which the engine refuses opposite a wide learner) at the default k list 80,110,160,250,400 (cycled, PFSP
 #     weights), half self against self; past generators get no share. Known gap: that it13 plays inside our engine,
 #     not upstream's; only the gate2 arms are scored against stock upstream it13.
 #   THINK=1: --think-labels --think-policy --think-weight 0.1 (as league1) and the think check tg_<RUN> first;
@@ -103,7 +104,11 @@ for need in $TIME_NEED; do
   fi
 done
 
-flags="--league-shares $LEAGUE_SHARES --train-heads time --wait-head --engine-wait-head true"
+# The fixed opponent: it13 widened (the incumbent's file), not the lineage's it0 (narrow it13): the engine refuses a
+# league opponent whose inputs differ from the learner's ("must match the learner's inputs (wide or not)").
+FIXED="${WIDE_ONNX:-$W2/engine/models/twin-s-clock-wide.onnx}"
+case "$FIXED" in /*) ;; *) FIXED="$PWD/$FIXED" ;; esac
+flags="--league-shares $LEAGUE_SHARES --league-fixed-model $FIXED --train-heads time --wait-head --engine-wait-head true"
 [ "$THINK_TIMING" = 1 ] && flags="$flags --think-timing"
 [ -n "$EXTRA" ] && flags="$flags $EXTRA"
 echo "time1 run $RUNS_DIR/$RUN: $ITERS iterations of $GAMES_PER_ITER games, WIDE=1, league shares $LEAGUE_SHARES" \
