@@ -231,7 +231,13 @@ RUN=par1 CONFIG=hybrid WIDE=0 WORKERS=7 GAMES_PER_ITER=20000 ITERS=6 CHAIN=4 GPU
 .venv/bin/python cluster/training_curve.py runs/full/par1   # gate win rate per 100 games per iteration (dev panel)
 ENGINES=my_engines.json NAME=final1 bash cluster/launch_final_match.sh   # 3-engine round robin, 200 games a pair
 .venv/bin/python cluster/final_match_status.py runs/final_match/final1
+REAL_RULES=1 ENGINES=my_engines.json NAME=final_real bash cluster/launch_final_match.sh   # the same under real rules
+bash cluster/sprt_match.sh runs/h2h/arm1 cand.onnx ctrl.onnx   # head-to-head SPRT, call until runs/h2h/arm1/done
+.venv/bin/python cluster/sprt_match.py status runs/h2h/arm1
+sbatch cluster/real_selfplay_bench.sbatch   # P0: real-rules self-play games per GPU-hour, wide net
+sbatch cluster/twin_m_probe.sbatch          # P0: ms/node of an untrained twin-m vs twin-s (bar 1.2)
 ```
+See docs/time_strength_runs.md section 9 for the SPRT harness, the gate rule `time_first` and the status trend.
 
 **Switching a running run to workers, more iterations or a cap.** `RESUME=1 REPLACE_PENDING=1` may also change
 `WORKERS`, `SEGMENT_GAMES`, `PER_JOB`, `ITERS` (the run's last iteration) and `GPU_HOURS`; `CONFIG`/`WAVE2_EXTRA`,
