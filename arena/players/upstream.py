@@ -131,6 +131,12 @@ WAVE2_SEARCH_FLAGS = {"cpuct_init_permille": ("CPUCTInitPermille", 3000), "cpuct
                       "enhanced_checks_permille": ("EnhancedChecksPermille", 0),
                       "root_epsilon_greedy_permille": ("RootEpsilonGreedyPermille", 0)}
 WAVE2_FLAGS.update(WAVE2_SEARCH_FLAGS)
+# The time-only run's wait head (docs/time_strength_runs.md sections 8 and 11): UseWaitHead adds the network's "wait"
+# output to each board's pass logit; a network without the output plays as before. Sent only when not the engine
+# default (false), like the wave 2c flags; a row that sets it checks at start-up that the binary advertises it.
+WAVE2_TIME_FLAGS = {"wait_head": ("UseWaitHead", False)}
+WAVE2_FLAGS.update(WAVE2_TIME_FLAGS)
+TIME_UCI_OPTIONS = frozenset(uci for uci, _ in WAVE2_TIME_FLAGS.values())
 # The ones added with them (CPUCTInitPermille, PolicyTemperaturePermille and GumbelRootSearch are older than wave 2).
 SEARCH_UCI_OPTIONS = frozenset({"CPUCTBase", "FPUReductionPermille", "DynamicFPU", "VarianceScaledCpuct",
                                 "EnhancedChecksPermille", "RootEpsilonGreedyPermille"})
@@ -344,6 +350,10 @@ class UpstreamHivemindProcess(HivemindProcess):
         if missing:  # an older binary would ignore them: the row would measure the default search
             self.close()
             raise RuntimeError(f"{self.binary} does not advertise {missing}: build the strength-plan search engine")
+        missing = sorted(k for k in self.extra_options if k in TIME_UCI_OPTIONS and k not in advertised)
+        if missing:  # an older binary would ignore it: the time policy's arm would play without its wait head
+            self.close()
+            raise RuntimeError(f"{self.binary} does not advertise {missing}: build the wait-head engine (fork 1c0cfde)")
         if "RecordSearches" in self.extra_options and "RecordSearches" not in advertised:
             self.close()  # a pre-v8 binary would ignore it and record nothing
             raise RuntimeError(f"{self.binary} does not advertise RecordSearches: build the spec v8 engine")
@@ -743,7 +753,8 @@ def wave2_flag_options(**overrides) -> dict:
     if out["HybridMode"] == "off" and any(out[u] != d for u, d in list(WAVE2_HYBRID_FLAGS.values())[1:]):
         raise ValueError("a hybrid knob needs hybrid_mode gate")
     for uci, default in (*WAVE2_CONTINUITY_FLAGS.values(), *WAVE2_HYBRID_FLAGS.values(),
-                         *WAVE2_REAL_RULES_FLAGS.values(), *WAVE2_SEARCH_FLAGS.values()):
+                         *WAVE2_REAL_RULES_FLAGS.values(), *WAVE2_SEARCH_FLAGS.values(),
+                         *WAVE2_TIME_FLAGS.values()):
         if out[uci] == default and type(out[uci]) is type(default):
             del out[uci]
     return out
