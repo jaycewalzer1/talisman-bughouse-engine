@@ -19,8 +19,9 @@
 # (--gate2-game-rules real, which also records "rules": "real" in gate2/settings.json, as the script does), and the
 # incumbent's arms below are submitted with it.
 # Preflight, before anything is submitted:
-#   pin      cluster/wave2_engine.ref must have d5802ee (raw-policy opening crash fix) and ba6a48b (rl-loop
-#            --gate2-game-rules) as ancestors, else refused.
+#   pin      cluster/wave2_engine.ref must have d5802ee (raw-policy opening crash fix), ba6a48b (rl-loop
+#            --gate2-game-rules) and 7e4c083 (the FiftyMoveDraw engine test under ctest: without it cluster/build.sh's
+#            wave2 check fails, PACE build 16313766, and nothing after BUILD=1's build starts) as ancestors, else refused.
 #   engines  the wave2-hivemind checkout at the pin, build-sp1 and build-ninja listing --sit-plane and
 #            --fifty-move-draw (real rules), --pace-k-min (PACE), --opponent-model (LEAGUE), --think-policy (THINK) in
 #            --help, rl-loop --help listing --real-rules, --wide (WIDE), --pace, --league, --think-labels, --gate2,
@@ -73,6 +74,7 @@ done
 RUNS_DIR="${FULL_RUNS:-runs/full}"   # FULL_RUNS only for dry runs (as launch_full_run.sh)
 NEED=d5802ee8f962f33bd211be499b1b9b9e5010ec57   # raw-policy opening sample fix (hybrid1 it3 seg04 crash)
 NEED_RULES=ba6a48b53051ac558c41327f92f83ed743ad6ca4   # rl-loop --gate2-game-rules (the gate's games under real rules)
+NEED_CTEST=7e4c0831947ba3ac565c832ce0d1c19b43e69917   # FiftyMoveDraw test passes under ctest (cluster/build.sh's wave2 check)
 
 # The pull first, then this script again from the pulled copy (bash reads a script as it runs).
 if [ "$DRY_RUN" != 1 ] && [ "${NO_PULL:-0}" != 1 ] && [ -z "${PILOT_PULLED:-}" ]; then
@@ -123,13 +125,14 @@ if ! git -C "$W2" cat-file -e "$pin^{commit}" 2>/dev/null && [ "$DRY_RUN" != 1 ]
 fi
 git -C "$W2" cat-file -e "$pin^{commit}" 2>/dev/null \
   || { echo "the pin $pin ($REF) is not in $W2: git -C $W2 fetch fork talisman/wave2" >&2; exit 1; }
-for need in "$NEED:raw-policy opening crash fix" "$NEED_RULES:rl-loop --gate2-game-rules"; do
+for need in "$NEED:raw-policy opening crash fix" "$NEED_RULES:rl-loop --gate2-game-rules" \
+            "$NEED_CTEST:FiftyMoveDraw test under ctest"; do
   if ! git -C "$W2" merge-base --is-ancestor "${need%%:*}" "$pin" 2>/dev/null; then
     echo "refused: the pin $pin ($REF) does not contain ${need:0:7} (${need#*:}); the pilot needs it" >&2
     exit 1
   fi
 done
-echo "pin: $pin (contains d5802ee, ba6a48b)"
+echo "pin: $pin (contains d5802ee, ba6a48b, 7e4c083)"
 if [ -e "$RUNS_DIR/$RUN" ] && [ "$RESUME" != 1 ]; then
   echo "$RUNS_DIR/$RUN exists: pick a new RUN (RESUME=1 passes on to launch_full_run.sh)" >&2
   exit 1

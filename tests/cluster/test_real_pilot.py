@@ -19,6 +19,7 @@ ENGINE_OPTIONS = "--durative-tree --sit-plane --fifty-move-draw --pace-k-min"
 LOOP_OPTIONS = "--real-rules --wide --pace --gate2 --gate2-rule --gate2-game-rules"
 FLAGS = "--real-rules --pace --gate2 --gate2-rule equal_first --gate2-game-rules real"
 BEFORE_GAME_RULES = "3127ea8"  # the fork before rl-loop --gate2-game-rules
+BEFORE_CTEST_FIX = "ba6a48b"  # the fork before the FiftyMoveDraw test passed under ctest
 
 pytestmark = pytest.mark.skipif(not os.path.isdir(os.path.join(W2, ".git")), reason="no wave2-hivemind checkout")
 
@@ -188,6 +189,16 @@ def test_a_pin_without_the_game_rules_flag_is_refused(pilot):
     r = pilot.launch(DRY_RUN=1)
     assert r.returncode == 1 and "does not contain ba6a48b (rl-loop --gate2-game-rules)" in r.stderr
     assert chain_lines(r.stderr) == []
+
+
+def test_a_pin_whose_build_check_fails_is_refused(pilot):
+    full = subprocess.run(["git", "-C", W2, "rev-parse", BEFORE_CTEST_FIX], capture_output=True, text=True)
+    if full.returncode:
+        pytest.skip(f"no {BEFORE_CTEST_FIX} in the fork")
+    (pilot.tmp / "ref").write_text(full.stdout)
+    r = pilot.launch(DRY_RUN=1, BUILD=1)
+    assert r.returncode == 1 and "does not contain 7e4c083 (FiftyMoveDraw test under ctest)" in r.stderr
+    assert chain_lines(r.stderr) == [] and pilot.gate2_calls() == []
 
 
 def test_narrow_plays_it13_as_the_incumbent(pilot):
