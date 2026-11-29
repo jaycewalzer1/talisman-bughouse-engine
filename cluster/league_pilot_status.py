@@ -4,6 +4,7 @@ library only; every file it reads may be missing (a run that has not got there y
 
     python3 cluster/league_pilot_status.py runs/full/league1
     python3 cluster/league_pilot_status.py runs/full/league1 --json
+    python3 cluster/league_pilot_status.py runs/full/time1 --trend      # the trend table (shown anyway off sum)
 
 Per iteration (RUN_ROOT/runs/rl-itN/stages):
   stages     the stage markers present (generator, league_plan, seg*, val, think_labels, train, match_*, gate2, promote)
@@ -16,9 +17,16 @@ Per iteration (RUN_ROOT/runs/rl-itN/stages):
              RUN_ROOT/gate2/nets/<sha16>/<arm>/summary.json (score with its range, pairs, turns ahead); the decision
              from stages/gate2.done, else a provisional one from `python -m hivemind.gate2 decide` (the wave2-hivemind
              env) once both networks have pairs
-  gate rule  rl-loop --gate2-rule (sum, the default; equal_first; sprt) and its numbers: sum's d_equal + d_free,
-             equal_first's d - z SE vs the least gain, sprt's LLR vs its bounds and decision, and how the free arm
-             counted (gate2.done's "rule", else the provisional decision's, which gets the run's rule flags)
+  gate rule  rl-loop --gate2-rule (sum, the default; equal_first; sprt; time_first) and its numbers: sum's d_equal +
+             d_free, equal_first's d - z SE vs the least gain, sprt's LLR vs its bounds and decision, and how the free
+             arm counted, time_first's free d - z SE vs the least gain and the equal arm's d, SE and drop
+             (gate2.done's "rule", else the provisional decision's, which gets the run's rule flags)
+Trend (shown for a rule other than sum, or with --trend; docs/time_strength_runs.md): one row per iteration for the
+  judged arm (time_first: free; any other rule: equal; an exploit run: its target arm), starting from it1's incumbent:
+  the candidate's score vs upstream-it13 with its 95% range and pairs, the step from the row before (paired over the
+  pairs both networks played: d, SE; "rose" d > 0; DROP by the gate's own test, d < -0.02 and d + 1.645 SE < 0), the
+  gate's d vs its incumbent and whether it promoted; then start -> last (paired), the steps that rose and the drops.
+  "steady" = last above start and no significant drop.
 Exploit runs (docs/custom_engine_spec_v8_exploiters.md 7.2; rl-loop --exploit it13|fairy in launch_settings.txt):
   self-play  segments of kind "exploit": the learner's W-D-L vs the target, k, and for external (Fairy) segments the
              telemetry (wall_s, Fairy nps, wall over charged per side; the learner's outside [0.9, 1.1] is pace_unfair)
@@ -302,6 +310,10 @@ def fmt_rule(r: dict | None) -> str:
     if not r:
         return "rule -"
     name = r.get("name")
+    if name == "time_first":
+        return (f"rule time_first: free d - {r.get('promote_z', 0):g} SE {f3(r.get('free_d_low'))} vs least gain "
+                f"{f3(r.get('min_gain'))} -> {'gain' if r.get('free_gain') else 'no gain'}; equal d "
+                f"{f3(r.get('equal_d'))} SE {f3(r.get('equal_se'))} -> {r.get('equal', '-')}")
     if name == "equal_first":
         return (f"rule equal_first: equal d - {r.get('promote_z', 0):g} SE {f3(r.get('equal_d_low'))} vs least gain "
                 f"{f3(r.get('min_gain'))} -> {'gain' if r.get('equal_gain') else 'no gain'}; free {r.get('free', '-')}")
@@ -437,6 +449,139 @@ def iteration(root: str, it_dir: str, decide: bool = True, exploit: str | None =
     return out
 
 
+# ----------------------------------------------------------------------------------------------- trend
+TREND_MARGIN = 0.02  # hivemind.gate2.DROP_MARGIN
+TREND_Z = 1.645      # hivemind.gate2.Z_ONE_SIDED
+
+
+def judged_arm(rule: str, exploit: str | None = None) -> str:
+    """The arm a run is judged on: an exploit run's target arm, time_first's free arm, else the equal arm."""
+    if exploit:
+        return EXPLOIT_TARGET_ARM.get(exploit, "equal")
+    return "free" if rule == "time_first" else "equal"
+
+
+def read_pairs(net_dir: str | None, arm: str) -> dict:
+    """{(part, pair_index): pair score} of a net dir's merged <arm>/pairs.tsv (as hivemind.gate2.read_pairs), {}
+    without one."""
+    out: dict = {}
+    if not net_dir:
+        return out
+    try:
+        lines = open(os.path.join(net_dir, arm, "pairs.tsv")).read().splitlines()
+    except OSError:
+        return out
+    header = lines[0].split("\t") if lines else []
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        row = dict(zip(header, line.split("\t")))
+        try:
+            out[(int(row["part"]), int(row["pair_index"]))] = float(row["score_pair"])
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
+def paired(a: dict, b: dict) -> dict | None:
+    """d = mean(a - b) over the pairs both have, its SE and the gate's drop test; None with no shared pair."""
+    shared = sorted(set(a) & set(b))
+    n = len(shared)
+    if not n:
+        return None
+    diffs = [a[k] - b[k] for k in shared]
+    d = sum(diffs) / n
+    se = (sum((x - d) ** 2 for x in diffs) / (n - 1) / n) ** 0.5 if n >= 2 else None
+    drop = d < -TREND_MARGIN and (se is None or d + TREND_Z * se < 0)
+    return {"pairs": n, "d": round(d, 6), "se": None if se is None else round(se, 6), "drop": drop}
+
+
+def _arm_row(net: dict | None, arm: str) -> dict:
+    a = ((net or {}).get("arms") or {}).get(arm) or {}
+    return {"net": (net or {}).get("sha16"), "dir": (net or {}).get("dir"), "merged": bool(a.get("merged")),
+            "score": a.get("score"), "ci": a.get("score_ci"), "pairs": a.get("pairs")}
+
+
+def trend(iterations: list, arm: str) -> dict:
+    """The judged arm across iterations (module docstring, Trend): rows from it1's incumbent on, then a summary."""
+    rows = []
+    if iterations:
+        start = _arm_row((iterations[0].get("gate2") or {}).get("incumbent"), arm)
+        if start["net"]:
+            rows.append({"iteration": 0, "label": "start", **start})
+    for it in iterations:
+        g = it.get("gate2") or {}
+        row = {"iteration": it["iteration"], "label": f"it{it['iteration']}", **_arm_row(g.get("candidate"), arm)}
+        dec = g.get("decision") or {}
+        vs = (dec.get("arms") or {}).get(arm) or {}
+        row["vs_incumbent"] = {"d": vs.get("d"), "se": vs.get("se"), "pairs": vs.get("pairs")} if vs else None
+        row["promoted"] = dec.get("promoted") if dec else None
+        row["final"] = dec.get("final") if dec else None
+        rows.append(row)
+    prev = None
+    rose = steps = 0
+    drops = []
+    for row in rows:
+        row["step"] = None
+        if row["merged"] and prev is not None:
+            step = paired(read_pairs(row["dir"], arm), read_pairs(prev["dir"], arm))
+            if step is None and row["score"] is not None and prev["score"] is not None:
+                step = {"pairs": 0, "d": round(row["score"] - prev["score"], 6), "se": None, "drop": False,
+                        "unpaired": True}
+            if step is not None:
+                step["from"] = prev["label"]
+                row["step"] = step
+                steps += 1
+                rose += step["d"] > 0
+                if step["drop"]:
+                    drops.append(row["label"])
+        if row["merged"]:
+            prev = row
+    merged = [r for r in rows if r["merged"]]
+    overall = None
+    if len(merged) >= 2:
+        overall = paired(read_pairs(merged[-1]["dir"], arm), read_pairs(merged[0]["dir"], arm))
+        if overall is not None:
+            overall.update({"from": merged[0]["label"], "to": merged[-1]["label"]})
+    for r in rows:
+        r.pop("dir", None)
+    return {"arm": arm, "rows": rows, "steps": steps, "rose": rose, "drops": drops, "overall": overall,
+            "steady": None if overall is None else (overall["d"] > 0 and not drops)}
+
+
+def fmt_trend(t: dict, rule: str, indent: str = "  ") -> list[str]:
+    """The trend table as text lines."""
+    out = [f"{indent}trend: {t['arm']} arm vs upstream-it13 per iteration (rule {rule})",
+           f"{indent}  {'row':<6} {'net':<16} {'score':>6} {'95% range':<16} {'pairs':>5}  {'step d (SE)':<22} "
+           f"{'rose':<5} {'vs incumbent d (SE)':<20} promoted"]
+    for r in t["rows"]:
+        ci = r.get("ci") or [None, None]
+        if not r["merged"]:
+            score, rng, pairs = "-", "running" if r.get("net") else "-", "-"
+        else:
+            score, rng, pairs = f3(r["score"]), f"[{f3(ci[0])}, {f3(ci[1])}]", str(r.get("pairs"))
+        st = r.get("step")
+        if st:
+            step = (f"{st['d']:+.3f} ({f3(st['se'])})" + (" unpaired" if st.get("unpaired") else "")
+                    + (" DROP" if st["drop"] else ""))
+            up = "yes" if st["d"] > 0 else "no"
+        else:
+            step, up = "-", "-"
+        vs = r.get("vs_incumbent") or {}
+        vtxt = "-" if vs.get("d") is None else f"{vs['d']:+.3f} ({f3(vs.get('se'))})"
+        prom = "-" if r.get("promoted") is None else (f"{r['promoted']}" + ("" if r.get("final") else " (prov.)"))
+        out.append(f"{indent}  {r['label']:<6} {str(r.get('net') or '-'):<16} {score:>6} {rng:<16} {pairs:>5}  "
+                   f"{step:<22} {up:<5} {vtxt:<20} {prom}")
+    o = t.get("overall")
+    if o is None:
+        out.append(f"{indent}  overall: fewer than two merged rows")
+    else:
+        out.append(f"{indent}  overall: {o['from']} -> {o['to']} d {o['d']:+.3f} SE {f3(o['se'])} over {o['pairs']} "
+                   f"pairs; rose in {t['rose']} of {t['steps']} steps; significant drops: "
+                   f"{', '.join(t['drops']) or 'none'} -> {'steady' if t['steady'] else 'not steady'}")
+    return out
+
+
 # ----------------------------------------------------------------------------------------------- GPU-hours
 def cap_since(root: str, cap: str | None = None) -> str:
     """Where the watchdog counts the cap from: the newest watchdog line naming this cap ("cap <cap> GPU-hours from
@@ -496,7 +641,7 @@ def gpu_hours(root: str, run: str, cap: str | None = None) -> dict:
             "since": since}
 
 
-def status(root: str, decide: bool = True) -> dict:
+def status(root: str, decide: bool = True, show_trend: bool = False) -> dict:
     root = root.rstrip("/")
     run = os.path.basename(root)
     st = settings(root)
@@ -520,6 +665,8 @@ def status(root: str, decide: bool = True) -> dict:
                           for d in its if os.path.isdir(d)], "gpu_hours": gh, "gate_rule": rule_name(st)}
     if exploit:
         out["exploit_target"] = exploit
+    if show_trend or out["gate_rule"] != "sum":  # off sum (or asked): the judged arm's trend (default output as before)
+        out["trend"] = trend(out["iterations"], judged_arm(out["gate_rule"], exploit))
     return out
 
 
@@ -625,6 +772,8 @@ def format_text(st: dict) -> str:
                        f"{dec.get('promoted')}: {dec.get('reason')}" + (f" [{each}]" if each else ""))
         if g.get("rule") and (dec or g.get("rule", {}).get("name") != "sum"):
             out.append(f"  gate2 {fmt_rule(g['rule'])}")
+    if st.get("trend"):
+        out += fmt_trend(st["trend"], st.get("gate_rule", "sum"))
     return "\n".join(out)
 
 
@@ -633,8 +782,10 @@ def main(argv=None) -> int:
     ap.add_argument("run_root")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--no-decide", action="store_true", help="skip the provisional hivemind.gate2 decide")
+    ap.add_argument("--trend", action="store_true",
+                    help="the judged arm's per-iteration trend table also under the sum rule (always shown off sum)")
     args = ap.parse_args(argv)
-    st = status(args.run_root, decide=not args.no_decide)
+    st = status(args.run_root, decide=not args.no_decide, show_trend=args.trend)
     print(json.dumps(st, indent=1) if args.json else format_text(st))
     return 0
 

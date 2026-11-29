@@ -14,8 +14,9 @@ plus the incumbent's target score (at it1 the baseline it13: the Fairy stop rule
 its games, >= 0.97 stops the Fairy arm), the gain's lower bound d - z SE the promotion needs, the decision and reason (final from stages/gate2.done, else provisional via `python -m hivemind.exploit
 decide` / `hivemind.gate2 decide`; none when they are missing), beats_target (lower 95% bound of the candidate's
 target score > 0.5, held back (False, "headline held") when the candidate's target arm is pace_unfair), pace_unfair (our side's wall over charged outside [0.9, 1.1] in a gate arm or an external
-segment), the gate's rule (rl-loop --gate2-rule: sum, equal_first, sprt) with its numbers (league_pilot_status
-fmt_rule), the self-play learner's score vs the target, and GPU-hours used vs cap per arm and in total (sacct, else
+segment), the gate's rule (rl-loop --gate2-rule: sum, equal_first, sprt, time_first) with its numbers
+(league_pilot_status fmt_rule), the judged arm's per-iteration trend (league_pilot_status trend: shown for a rule other
+than sum, or with --trend), the self-play learner's score vs the target, and GPU-hours used vs cap per arm and in total (sacct, else
 "n/a off-cluster"), with the GPU-hours per finished iteration (what `cluster/gpu_budget.py --costs-from` reads).
 An exploiter's headline is "beats <target> at equal pace", not general strength.
 """
@@ -176,8 +177,8 @@ def row(arm: str, it: dict) -> dict:
     return out
 
 
-def arm_status(root: str, decide: bool = True) -> dict:
-    st = lps.status(root, decide=decide)
+def arm_status(root: str, decide: bool = True, show_trend: bool = False) -> dict:
+    st = lps.status(root, decide=decide, show_trend=show_trend)
     arm = arm_of(st)
     out = {"arm": arm, "run": st["run"], "root": st["root"], "exists": st["exists"],
            "target": TARGET_NAME.get(arm), "stopped": st["stopped"], "rows": [], "gpu_hours": st["gpu_hours"]}
@@ -191,6 +192,9 @@ def arm_status(root: str, decide: bool = True) -> dict:
     out["iterations_finished"] = finished
     out["per_iteration_gpu_hours"] = round(used / finished, 1) if used and finished else None
     out["finished_gate"] = any((r.get("decision") or {}).get("final") for r in out["rows"])
+    if st.get("trend"):
+        out["trend"] = st["trend"]
+        out["gate_rule_name"] = st.get("gate_rule")
     if arm == "fairy" and out["rows"]:
         base = out["rows"][0]["incumbent_target"]
         # Wilson over the games (2 per pair), not the normal range over pairs: 75 all-win pairs read 0.975.
@@ -206,8 +210,8 @@ def arm_status(root: str, decide: bool = True) -> dict:
     return out
 
 
-def pilot(runs: list[str], runs_dir: str, decide: bool = True) -> dict:
-    arms = [arm_status(resolve(r, runs_dir), decide) for r in runs]
+def pilot(runs: list[str], runs_dir: str, decide: bool = True, show_trend: bool = False) -> dict:
+    arms = [arm_status(resolve(r, runs_dir), decide, show_trend) for r in runs]
     used = [a["gpu_hours"].get("used") for a in arms if a["exists"]]
     caps = [a["gpu_hours"].get("cap") or 0 for a in arms if a["exists"]]
     total = {"used": round(sum(used), 1) if used and all(u is not None for u in used) else None,
@@ -274,6 +278,8 @@ def format_text(p: dict) -> str:
             out.append(f"       decision {d}")
             if r.get("gate_rule") and (dec or r["gate_rule"].get("name") != "sum"):
                 out.append(f"       gate {lps.fmt_rule(r['gate_rule'])}")
+        if a.get("trend"):
+            out += lps.fmt_trend(a["trend"], a.get("gate_rule_name") or "sum")
         if a["arm"] == "fairy" and a.get("fairy_stop") is not None:
             out.append(f"  Fairy stop rule (baseline Wilson lower bound {f3(a.get('fairy_stop_lower'))} >= {FAIRY_STOP_LOWER}): "
                        f"{'STOP the arm (gpu_budget.py --fairy-stop)' if a['fairy_stop'] else 'continue'}")
@@ -291,8 +297,10 @@ def main(argv=None) -> int:
     ap.add_argument("--runs-dir", default=os.path.join(REPO, "runs", "full"))
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--no-decide", action="store_true", help="skip the provisional decide calls")
+    ap.add_argument("--trend", action="store_true",
+                    help="the judged arm's per-iteration trend also under the sum rule (always shown off sum)")
     args = ap.parse_args(argv)
-    p = pilot(args.runs or list(DEFAULT_RUNS), args.runs_dir, decide=not args.no_decide)
+    p = pilot(args.runs or list(DEFAULT_RUNS), args.runs_dir, decide=not args.no_decide, show_trend=args.trend)
     print(json.dumps(p, indent=1) if args.json else format_text(p))
     return 0
 

@@ -105,3 +105,10 @@ def test_sum_and_exploit_gate2_runs_read_vs_it13_as_before(tmp_path, settings):
     assert state == "PENDING" and "CANCEL" not in log
     log, state = run(tmp_path / "c", [("rl-it1", "0.50"), ("rl-it2", "0.35")], gate2={"rl-it2": done})
     assert state == "CANCELLED" and "last iteration under 0.40 vs it13: rl-it2" in log
+
+
+def test_a_time_first_gate_is_read_at_its_equal_arm_too(tmp_path):
+    # time_first (docs/time_strength_runs.md): the free arm decides, the equal arm must not drop, so the watchdog's
+    # 0.40 floor reads the equal arm as under equal_first.
+    log, state = run(tmp_path, [("rl-it1", "0.55")], gate2={"rl-it1": 0.35}, rule="time_first")
+    assert state == "CANCELLED" and "rl-it1 gate2 equal arm under 0.40 vs the gate2 pool: 0.350" in log

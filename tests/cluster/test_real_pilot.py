@@ -256,3 +256,10 @@ def test_real_net_dirs_record_the_profile_revision_and_refuse_an_older_one(tmp_p
     (v3.root / "gate2" / "settings.json").write_text(json.dumps(SETTINGS) + "\n")
     assert v3.call(DRY_RUN=1).returncode == 0
     assert json.loads((v3.net / "config.json").read_text())["settings"] == SETTINGS
+
+
+def test_time_first_is_a_gate_rule_of_the_real_pilot(pilot):
+    r = pilot.launch(DRY_RUN=1, GATE2_RULE="time_first", RUN="time1")
+    assert r.returncode == 0, r.stderr
+    flags = "--real-rules --pace --gate2 --gate2-rule time_first --gate2-game-rules real"
+    assert f"WAVE2_EXTRA={flags} WORKERS=3" in chain_lines(r.stderr, "time1")[0]

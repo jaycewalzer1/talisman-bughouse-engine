@@ -7,7 +7,8 @@
 #   crash    a full_<RUN> job FAILED or ran out of memory (the next job would repeat it)  -> cancel the chain
 #   gate     the last finished iteration scores under 0.40 against it13 (results.tsv vs_it13) -> cancel the chain;
 #            an iteration whose gate2 decision (runs/rl-itN/stages/gate2.done) was taken under an equal-arm rule
-#            (rl-loop --gate2-rule equal_first or sprt: settings "rule"; not an --exploit gate) and whose candidate
+#            (rl-loop --gate2-rule equal_first, sprt or time_first, whose equal arm must not drop either: settings
+#            "rule"; not an --exploit gate) and whose candidate
 #            has an equal arm is read at that arm's score instead (equal pace against the gate2 pool, the run's
 #            rules) and counts even without a vs_it13 value; any other run (no gate2, or gate2 under the default sum
 #            rule, or an exploiter) reads vs_it13 as before
@@ -201,7 +202,7 @@ import csv, json, os, sys
 def equal(it):
     try:
         g = json.load(open(os.path.join(sys.argv[2], it, "stages", "gate2.done")))
-        if g["settings"].get("rule") not in ("equal_first", "sprt") or "exploit" in g["settings"]:
+        if g["settings"].get("rule") not in ("equal_first", "sprt", "time_first") or "exploit" in g["settings"]:
             return None  # sum (league1, the v3 exploit arms) and exploiter gates: vs_it13 as before
         return float(g["candidate"]["equal"]["score"])
     except (OSError, ValueError, TypeError, KeyError, AttributeError):

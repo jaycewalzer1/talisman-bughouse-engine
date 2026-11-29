@@ -8,7 +8,8 @@
 #   WIDE=1 ITERS=2 GAMES_PER_ITER=10000 WORKERS=3 SEGMENT_GAMES=500 GPU_HOURS=100 CHAIN=2 (each overridable)
 #   WAVE2_EXTRA = --real-rules (durative tree, no sit gate, sit plane always, no sit-off, flag loss, a blockable check
 #                 is not mate, no fifty-move draw) --pace --gate2 --gate2-rule GATE2_RULE --gate2-game-rules real
-#                 GATE2_RULE: equal_first (default: the equal arm decides, the free arm only blocks) or sprt.
+#                 GATE2_RULE: equal_first (default: the equal arm decides, the free arm only blocks), sprt, or
+#                 time_first (the free arm decides, the equal arm only blocks: docs/time_strength_runs.md).
 #                 PACE=0 drops --pace; LEAGUE=1 adds --league, THINK=1 the think labels and policy (both off:
 #                 league1 showed no gain at equal pace); GATE2=0 drops the gate; EXTRA appends further rl-loop flags
 #                 (e.g. --gate2-sprt-elo1 20). EXTRA may not set a rule switch (--hybrid, --sit-gate, --durative-tree,
@@ -60,7 +61,7 @@ RESUME="${RESUME:-0}"
 for v in DRY_RUN BUILD PACE LEAGUE THINK GATE2 RESUME; do
   case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac
 done
-case "$GATE2_RULE" in equal_first|sprt) ;; *) echo "GATE2_RULE is equal_first or sprt (the strict rules)" >&2; exit 1 ;; esac
+case "$GATE2_RULE" in equal_first|sprt|time_first) ;; *) echo "GATE2_RULE is equal_first or sprt (the strict rules), or time_first (the time-only run)" >&2; exit 1 ;; esac
 # Real rules only: EXTRA may not switch a rule back, nor set the gate's rules past GATE2_RULE / real.
 for a in $EXTRA; do
   case "$a" in
