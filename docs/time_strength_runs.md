@@ -141,3 +141,90 @@ reads the timing planes. The think head with timing inputs is bit-identical at i
 policy and value weight and BatchNorm buffer bit-identical after 3 steps. `strength` gives the pass logit zero
 gradient, and its policy loss does not move when the pass share of the targets is changed. The KL is 0 against
 itself and against narrow it13 under its widened copy. The ONNX `wait` output is in place, zero, `[N, 2]`.
+
+## 7. Human data: FICS bughouse BPGN (strength plan rank 10)
+
+Fork module `src/hivemind/data/bpgn.py` (CLI `hivemind bpgn check|convert`), trainer hook
+`distill-train --human-data DIR... --human-weight W [--human-fraction F]` (default off: weight 0, no data).
+
+### Format and sources
+
+BPGN is PGN for bughouse: `[WhiteA "x"][WhiteAElo "1719"]` for the four seats, `[TimeControl "120+0"]`,
+`[Lag "..."]` (one value per move, ms), `[Result]` from WhiteA's team's side; movetext `1A. d4{117.674} 1a. Nf6{119.900}
+1B. e4{116.768} ... N@g4+{113.279}`, the brace being the mover's clock after the move (three decimals before about
+2018, whole seconds later), `{C:...}` comments inside the movetext, and a last comment naming the ending
+(`{nonspiego resigns} 1-0`). Read 2026-11-29: the CCIF examples page (https://ccif.sourceforge.net/examples.html,
+game 3141831 verbatim; it is the inline test sample) and the 2022 and 2025 exports themselves. The original BPGN
+standard (bughouse.be, later bughousedb.com/Lieven_BPGN_Standard.txt) is no longer online. Files are latin-1 with CRLF.
+
+### Download (by hand; tests never download)
+
+```
+mkdir -p data/fics_bpgn && cd data/fics_bpgn
+for y in $(seq 2005 2025); do curl -fLO http://www.bughouse-db.org/dl/export$y.bpgn.bz2; done
+```
+
+About 3.7 M games (theory/08 section 4 has the counts per year); 2022 is 94 KB compressed, the busy years are much
+larger. Licence and terms of the archive are not stated anywhere we found. The reader takes the `.bz2` files as they are.
+
+### Check and convert
+
+```
+hivemind bpgn check data/fics_bpgn/export2014.bpgn.bz2            # counts and reject reasons, JSON
+hivemind bpgn convert data/fics_bpgn/export2014.bpgn.bz2 --out runs/human/2014 \
+    --time-control 120+0 --time-control 180+0 --min-rating 1800
+```
+
+One output dir per year (a dir that already has chunks is refused), `human_<n>.dst` (HDST v3: 78 planes plus the
+timing block) and `manifest.json` (options, games, accepted, records, rejects by reason). Throughput, measured on the
+Mac: about 0.4 ms per record, one process (19,104 records of 2025 in 8.3 s), so the whole archive (~300 M records) is
+some 35 CPU-hours: run years in parallel, or thin with `--every`.
+
+Converter flags (defaults): `--include-unrated` (off: rated only), `--time-control TC` (any), `--min-rating`
+(0: every player at least this), `--min-mover-rating` (0: records only for movers at least this),
+`--allow-missing-clocks` (off: reject), `--no-repetition-check` (off), `--max-skew-ms` (10000), `--every` (1),
+`--skip-plies` (0), `--board-swap` (off: also write each record with the boards swapped), `--speed-plane`
+(observed: each team's mean think time so far in the game, 100 ms for both until both teams have moved; fixed:
+`--move-time-ms`, 100), `--sit-plane` (always: SitPlane always, as `--real-rules`; lead: lead > 0),
+`--limit-games`, `--chunk-positions` (16384).
+
+### The real-rules check (docs/real_rules.md)
+
+A game is rejected when: a move does not parse or is illegal, or a label's side is not on turn; the result is `*`;
+the ending is one real bughouse lacks (forfeit by disconnection, abort, adjournment, adjudication, draw by agreement,
+"no material to mate", stalemate, fifty moves) or unknown; "X checkmated" is not a mate under A3 (a drop-blockable
+check is never mate: double, contact, knight and pawn checks only); a real mate or a board-only threefold repetition
+(no reset on drops, A10/S4) happens before the last move; the result disagrees with the ending (mated, resigned or
+flagged seat's team must lose; a flagged seat must be on turn; repetition and "both ran out of time" are draws, A6);
+the clocks put the movetext's order more than `--max-skew-ms` out of step.
+
+Measured on 2022 + 2025 (520 games): 375 accepted, 134 unrated, 4 disconnections, 4 `*`, 2 played on past a
+real-rules threefold, 1 without moves. All 368 "checkmated" games were real mates (FICS uses the same rule).
+The order skew is real: the two boards' times come from their own clocks (lag, whole seconds), median 2 s, up to
+8 s in 2025; 5 s rejected 10% of games, so the default is 10 s. Landings out of order by the skew count as 0 ms ago.
+
+### What a record is
+
+One per human move, from the mover's team's side, just before the move lands: the engine's 78 planes (pieces,
+pockets, promoted, en passant only when an enemy pawn attacks the square as Fairy-Stockfish keeps it, last move,
+halfmove, board-only repetition count, sit plane, lead plane from the four clocks `((Aw-Bw)+(Bb-Ab))/2`, speed
+plane), the timing block (seat clocks running, time since each board's last move, pieces landed in the last 5 s,
+arrivals in the next 5 s as the label), so `read_chunk(layout="wide")` gives the WIDE=1 extras. Policy: the move
+played, one-hot over every legal representable move plus the pass (pass never labelled; under
+`--train-heads strength` the pass drops out anyway); the partner's board has no target. Value and WDL: the result.
+Moves left: the game's moves from this one (/100, capped); unknown after a resignation, as the engine writes it.
+Rook and bishop underpromotions get no record (not in the policy map). Tests check the planes against the engine
+(`dumpplanes --wide-planes`, skipped without a build; FEN lines cannot carry last move, en passant and repetition,
+so those are not compared) and that `--board-swap` equals converting the relabelled game, clocks included
+(theory/08 5.1 #12).
+
+### Trainer
+
+`--human-weight W` multiplies the teacher-row weight of each term (policy, WDL, value, moves left, arrivals;
+think_gain 0) for the human rows, which are normalised on their own (source 2); `--human-fraction F` (0.125) adds
+round(F x batch size) human rows to every batch, so the other streams are untouched. With no flag, a run is
+bit-identical to the trainer before the hook (test). The search q blend leaves human rows on their outcome.
+
+Not done: no rl-loop wiring (pass the flags through the trainer args); no player-concentration cap (theory/08 #12);
+the `Lag` tag is parsed (`BpgnGame.lag_ms`) but not used; human moves are single-board actions, so moves left
+counts moves, not team decisions; no run has used the data.
