@@ -64,6 +64,17 @@ def test_rule_flags_from_the_run():
     assert lps.rule_name(sprt) == "sprt" and lps.rule_name({}) == "sum"
 
 
+
+def test_rule_flags_read_the_equals_form():
+    # Review 2026-11-28: '--gate2-rule=sprt' (argparse takes it) read as sum.
+    lps = load()
+    st = {"wave2_extra": "--gate2 --gate2-rule=equal_first --gate2-min-gain=0.01"}
+    assert lps.rule_name(st) == "equal_first"
+    assert lps.rule_flags(st) == ["--rule", "equal_first", "--min-gain", "0.01"]
+    sprt = {"wave2_extra": "--gate2 --gate2-rule=sprt --gate2-sprt-elo1=20"}
+    assert lps.rule_flags(sprt, exploit=True) == ["--rule", "sprt", "--elo1", "20"]
+    assert lps.rule_name({"wave2_extra": "--gate2 --gate2-rule"}) == "sum"
+
 def test_fmt_rule_of_each_rule():
     lps = load()
     assert lps.fmt_rule({"name": "sum", "d_sum": 0.004}) == "rule sum: d_equal + d_free 0.004 >= 0"

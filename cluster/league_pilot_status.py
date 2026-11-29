@@ -249,8 +249,7 @@ def rule_flags(st: dict, exploit: bool = False) -> list[str]:
     """The decide flags of the run's --gate2-rule (launch_settings.txt's wave2_extra); [] for the default sum, so a
     sum run's provisional decision is called as before. The exploiter gate takes only the sprt flags (its own
     --min-gain / --promote-z are the --exploit-* ones, gate_flags)."""
-    extra = (st.get("wave2_extra") or "").split()
-    value = {flag: extra[extra.index(flag) + 1] for flag, _ in RULE_FLAGS if flag in extra[:-1]}
+    value = rule_values(st)
     if value.get("--gate2-rule", "sum") == "sum":
         return []
     out = []
@@ -260,9 +259,24 @@ def rule_flags(st: dict, exploit: bool = False) -> list[str]:
     return out
 
 
-def rule_name(st: dict) -> str:
+def rule_values(st: dict) -> dict:
+    """{flag: value} of the RULE_FLAGS in wave2_extra, as rl-loop's argparse reads them: "--flag value" or
+    "--flag=value", the last one counting."""
     extra = (st.get("wave2_extra") or "").split()
-    return extra[extra.index("--gate2-rule") + 1] if "--gate2-rule" in extra[:-1] else "sum"
+    names = {flag for flag, _ in RULE_FLAGS}
+    out = {}
+    for i, word in enumerate(extra):
+        flag, eq, val = word.partition("=")
+        if flag in names:
+            if eq:
+                out[flag] = val
+            elif i + 1 < len(extra):
+                out[flag] = extra[i + 1]
+    return out
+
+
+def rule_name(st: dict) -> str:
+    return rule_values(st).get("--gate2-rule", "sum")
 
 
 def gate_rule(decision: dict | None, name: str, exploit: dict | None = None) -> dict:
