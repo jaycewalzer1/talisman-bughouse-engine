@@ -228,3 +228,57 @@ bit-identical to the trainer before the hook (test). The search q blend leaves h
 Not done: no rl-loop wiring (pass the flags through the trainer args); no player-concentration cap (theory/08 #12);
 the `Lag` tag is parsed (`BpgnGame.lag_ms`) but not used; human moves are single-board actions, so moves left
 counts moves, not team decisions; no run has used the data.
+
+## 8. The wait head in the engine (fork C++, `engine/`)
+
+Off by default. Without the switch, or with a network that has no `wait` output, every search, self-play file and
+UCI line is as before; the one visible addition is the option line `option name UseWaitHead type check default
+false` in the `uci` listing (and the help text).
+
+**Switches.** UCI `setoption name UseWaitHead value true|false` (default false; changing it drops the retained
+tree, since its priors were made the other way). `hivemind selfplay --wait-head <bool>` (default false; every
+search of the game, both teams: a league opponent without the output, it13, adds nothing; the end-of-run line
+`selfplay wait head: on, the network has [no] wait output` says whether it did anything). `hivemind reanalyse
+--wait-head <bool>`: pass the source run's value (not in the state file). Field: `SearchParams::RuntimeConfig::
+useWaitHead`. The arena / gate2 side must send `setoption name UseWaitHead value true` to a candidate that should
+play with its head; nothing in the Python or the cluster scripts does that yet.
+
+**Reading the output.** Matched by name, `wait` (exact, case-insensitive), `[batch, 2]`, read in every backend:
+
+- ONNX Runtime (`src/nn/engine_ort.cc`, Mac and CPU, FP32 or FP16): `Engine::hasWait()`, handed out as
+  `HalfInferenceOutputs::wait`; `runInference(..., thinkGain, wait)` copies it when given a buffer.
+- TensorRT (`src/nn/engine.cc`, PACE): the shared output-binding code in `initializeResources` now accepts a
+  `wait` tensor of 2 values per row (before this change, a network with an unknown output was refused with
+  "Unexpected TensorRT output tensor", so a time1 candidate would not have loaded on PACE at all). It gets a device
+  buffer, two pinned host buffers (swapped like the others), its tensor address, and a copy after every
+  inference. Not compiled or run here (no CUDA on the Mac): it mirrors the think_gain binding line for line, and
+  needs a PACE build (ctest) and one load of a headed network to confirm.
+
+**Where it acts.** One place: `SearchThread::process_batch` (`src/search/searchthread.cc`), where every expansion
+turns the network's policy into per-board priors. That is the root's first evaluation and every node below (the
+root is expanded by the same code; the only other root expansions, `return_proven_mate` / `return_proven_loss` in
+agent.cc, are one-edge proof roots with prior 1). For a board with more than one action, w[b] is added to the
+logit at policy index 0 (the pass, MOVE_NONE) as read from the network, then the temperature and the softmax run
+as before (`get_normalized_probability_with_pass_offset`, `src/common/utils.h`). A joint action's prior is the
+product of its two board priors (joint_action.h), so every joint action that passes on board b has its prior
+multiplied by exp(w[b] / T) before the joint priors are normalised, and the ratios between moves are unchanged.
+The steps after it (planned-half shaping, enhanced checks, joint factors, and whatever the node applies at the
+root, such as the hybrid pass floor and Dirichlet noise) are unchanged and take the shifted priors as input.
+
+Not shifted: a board whose only action is the pass (not on turn, a forced wait); the planned board of a joint-plan
+node (wave 2c fix 2, below the root only, whose MOVE_NONE entries mean "decide later"); a zero or non-finite
+offset (treated as 0, so a fresh head is exact). Not used by the raw-policy opening moves of self-play
+(`sample_raw_policy_action`), the single-board search or gendistill/teacher data; UCI
+`policy` prints `Wait offset: a b (applied|not applied)` and, with UseWaitHead true, the shifted pass prior at
+temperature 1.
+
+**Tests** (`engine/tests/test_wait_head.cc`, networks from `engine/tests/data/make_wait_probe.py`: one small
+input-dependent net without `wait`, with `wait` = [0, 0] and with [3, 3]): the helper is bit-identical at offset 0
+or non-finite and multiplies the pass odds by exp(w / T) at T = 0.5, 1, 2 with move ratios kept; the ORT engine
+reads `wait` and leaves the buffer alone without it; a deterministic one-thread search (400 nodes, start position,
+white may sit) gives the same root edges, visits, Q (bit for bit) and best move for the net without `wait`
+(switch off and on), the zero net (off and on) and the [3, 3] net with the switch off; with it on, the [3, 3]
+net's pass share of the root visits is higher; `uci` lists UseWaitHead and setoption sets it. By hand: on the
+heads agent's real wide it13 with fresh heads, the UCI `policy` priors are identical with and without its `wait`
+output (switch on); the probe's start-position pass prior goes from 0.104 to 0.699 with the switch (odds x e^3);
+a 2-game self-play smoke with `--wait-head true` runs and reports the output.
