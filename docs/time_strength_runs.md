@@ -467,3 +467,14 @@ Also checked by hand: `selfplay --wait-head true` on time1s's trained it1 candid
 output" (in the smoke no candidate was promoted, so self-play itself only ran networks without the output). Found by
 the smoke and fixed: the default fixed league opponent was narrow it13 (engine refusal, see above). Not exercised:
 the promoted time1 path (a generator with a wait output in self-play), anything on PACE or TensorRT.
+
+## Queueing (2026-11-29)
+
+`bash cluster/queue_time_strength.sh` on PACE (no job of yours queued) submits, from one checkout and one build:
+strength1 (`BUILD=1`), time1 (`BUILD_FROM=strength1`), and the real-rules rescore (`launch_real_rescore.sh`, its
+matches `afterok` the same build; the failed-build dir is set aside as `runs/rescore_real.dead_build16313766`).
+Both runs pass `GATE2_PROMOTE_Z=1` (a candidate promotes only when d - 1 SE >= 0). This was chosen overnight, not
+by the user: at the launchers' default 0, a candidate with no effect promotes about half the time, so a "steady"
+lineage would be noise; at 1 the false-promotion rate is about 16%. A real +0.02 gain at SE 0.03 promotes only about
+a third of the time, so an unpromoted iteration is not evidence of no gain; read the status trend's d and SE.
+Budget: 130 + 130 GPU-hour caps plus ~21 for the rescore.
