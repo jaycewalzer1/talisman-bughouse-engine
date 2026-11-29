@@ -92,6 +92,16 @@ Every game the network trains on is ended by these, not by the arena.
    the `real` arena as in the engine and the OTB laws.
 2. A12, latency: **kept**: the 100 ms minimum and 0-150 ms lag, the same for both sides.
 
+### Open (review, 2026-11-28)
+
+3. A10 / S4, what "the same position" is: the arena (`repetition_key`) and the engine compare one board's placement,
+   side to move, castling and en passant and ignore the pockets, so with no drop reset a position whose possible
+   drops differ (a piece passed to or from the partner meanwhile) counts as a repeat. OTB 2.2b reads "any identical
+   position ... on the chessboard at least three times" (it does not mention the pockets); FIDE 9.2, written for
+   chess, calls positions the same only when the same moves are possible, which in bughouse would include the
+   pockets. Nothing was changed: board only, or board and pockets, is the user's call. Under v3 the drop reset
+   hides most of the difference. Every arm under `real` uses the board-only key (`REAL_RULES_REV` 2).
+
 ## Promotion gate
 
 Not a game rule, but it decides what "better" means, so it is recorded here. Fork `hivemind.gate2.decide`, chosen
@@ -100,8 +110,8 @@ with rl-loop `--gate2-rule` (and `python -m hivemind.gate2 decide --rule`); the 
 | Rule | Promotes when | Note |
 |---|---|---|
 | `sum` (default, spec v7 3.2) | both arms complete, neither drops, `d_equal + d_free >= 0` | the free arm (time management) can carry a fall at equal pace: league1 it2 promoted on equal d -0.015 (SE 0.031), free d +0.019 (SE 0.009), sum +0.004 |
-| `equal_first` | equal arm complete, no drop (d < -0.02 and d + 1.645 SE < 0), and a gain `d - z SE >= --gate2-min-gain` (z `--gate2-promote-z`; defaults 0, 0: d >= 0) | the free arm only blocks: a drop, not merged, or the candidate's own free arm with 0 pairs. It never adds to d. league1 it2 is refused |
-| `sprt` | Wald's SPRT on the equal arm's paired results accepts H1 | fishtest's GSPRT, exact constrained-MLE LLR. One observation per pair both networks finished: z = (1 + x - y) / 2 (nine outcomes on 1/8 steps; fishtest's pentanomial is the same over one engine's pairs), every outcome regularized to at least 1e-3 as fishtest does. H0 E z = L(`--gate2-sprt-elo0`, 0), H1 L(`--gate2-sprt-elo1`, 10: d +0.029), bounds from `--gate2-sprt-alpha`/`-beta` (0.05, 0.05: +-2.944). Reject, and continue at the gate's fixed game count, do not promote. `--gate2-min-pairs` does not apply. The free arm blocks as in `equal_first`. With `--exploit` it replaces the target arm's significance test (`equal_first` is refused there) |
+| `equal_first` | equal arm complete, no drop (d < -0.02 and d + 1.645 SE < 0), and a gain `d - z SE >= --gate2-min-gain` (z `--gate2-promote-z`; defaults 0, 0: d >= 0) | the free arm only blocks: a drop, not merged, the candidate's own free arm under `--gate2-min-pairs` pairs (0 included), or under that many shared with an incumbent arm that has them. It never adds to d. league1 it2 is refused |
+| `sprt` | Wald's SPRT on the equal arm's paired results accepts H1 | fishtest's GSPRT, exact constrained-MLE LLR. One observation per pair both networks finished: z = (1 + x - y) / 2 (nine outcomes on 1/8 steps; fishtest's pentanomial is the same over one engine's pairs), every outcome regularized to at least 1e-3 as fishtest does. H0 E z = L(`--gate2-sprt-elo0`, 0), H1 L(`--gate2-sprt-elo1`, 10: d +0.029), bounds from `--gate2-sprt-alpha`/`-beta` (0.05, 0.05: +-2.944). Reject, and continue at the gate's fixed game count, do not promote. `--gate2-min-pairs` does not apply to the equal arm. A pair difference off the 1/4 grid (not two finished games) makes the test "invalid", never a promotion. The free arm blocks as in `equal_first`. With `--exploit` it replaces the target arm's significance test (`equal_first` is refused there) |
 
 Arms with no pairs (audit NEW-2): `gate2_match.sh` merges an arm in which every game errored, or every part gave
 up, as 0 pairs. That is final, and the incumbent's net dir is cached while it stays the incumbent. Under `sum` this
@@ -110,9 +120,10 @@ makes every later candidate "incomplete: free 0 of 150 pairs", and this rule kee
 `unmerged`:
 
 * a missing equal arm is named and cannot promote (to replay it, move `<net>/equal` aside);
-* the incumbent's missing free arm is reported and does not block;
-* the candidate's missing free arm blocks.
+* the incumbent's missing (or short) free arm is reported and does not block;
+* the candidate's missing or short free arm blocks (review 2026-11-28: a short one used to pass).
 
 The markers under a rule other than `sum` gain `settings.rule` plus its knobs and `"rule"` (the numbers). Under
-`sum` they are as before. `cluster/league_pilot_status.py` and `cluster/pilot_status.py` print the rule and its
+`sum` they are as before. `cluster/full_run_watchdog.sh` reads the candidate's equal arm (against the gate2 pool)
+in place of vs_it13 only for such a marker (`settings.rule` equal_first or sprt, not an `--exploit` gate). `cluster/league_pilot_status.py` and `cluster/pilot_status.py` print the rule and its
 numbers, and their provisional decisions use the run's rule flags.
