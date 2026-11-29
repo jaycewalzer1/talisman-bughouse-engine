@@ -998,3 +998,124 @@ Suites after the fixes (under `nice -n 10`, load 25-30, both suites at once):
 | Main `arena/tests tests/cluster` (at `527bf4c`) | 695 passed, 1 skipped, 0 failed, 587 s |
 | Fork Python `uv run --offline pytest -q tests` (`57f90d7`) | 506 tests: 497 passed, 9 failed, 3270 s: the 9 known (6 `tests/data/test_archive.py`, 2 `tests/test_cli_rl_loop.py` bsdtar `--compare`; `test_a_challenger_plan_runs_end_to_end`) |
 | C++ | not run: no engine change in `7e4c083..57f90d7` |
+
+## 15. Time/strength round
+
+The integration check of the round that built the two small runs of 2026-11-29 (strength1: strength only, judged on
+the gate2 equal arm under `equal_first`; time1: timing only, judged on the free arm under the new `time_first`) and
+the 2026-11-28 strength plan's recommendations as flags (contracts in `docs/time_strength_runs.md` sections 1-11).
+Engine: `talisman/wave2` at `5edc683`; `cluster/wave2_engine.ref` = `5edc683be12c4e9da68784be76292d975ded0073` =
+fork HEAD (no bump needed). Main repo: `custom-engine` at the section-15 commit on top of `0e4fadf`. Network for
+the smokes: it13 widened (`twin-s-clock-wide.onnx`, sha `42588f4c...`) and the heads agent's copy of it with fresh
+heads (zero `wait`, think_gain with zero timing inputs; scratchpad `heads/twin-s-clock-wide-heads.onnx`, and the
+same with `wait` removed, `twin-s-clock-wide-nowait.onnx`). ONNX Runtime on the CPU (`HIVEMIND_COREML=off`). No
+weights were trained in this check. Nothing was pushed and nothing ran on PACE.
+
+### 15.1 Commits (all on the branches, checked with `git merge-base --is-ancestor`)
+
+| Package | Fork (`talisman/wave2`) | Main (`custom-engine`) |
+|---|---|---|
+| heads (wait head, think timing, `--train-heads`, KL anchor) | `474a4ea`, `625f97f` | `850f8d7` |
+| wait (engine reads `wait`, UCI `UseWaitHead`, `--wait-head`) | `1c0cfde` | `5577ba7`, pin `4abdbdb` |
+| train2 (opp-reply head, surprise weighting, `--search-q-blend`, `--train-seed`) | `a6745b8`, `6d3f93d` | `f0ec437`, pin `51a42b5` |
+| cluster (`time_first`, trend, SPRT harness, real-rules final, P0 jobs) | `4c82a8b` | pin `7777f96`, `163265d`, `08dd5ad`, `22ce8cc`, `cdcc321`, `e337b72`, `6754e13`, `ff94679`, `67741a0` |
+| search (ranks 4, 11, 12) | `f932032` | `e616016` |
+| selfplay (rank 9, `--q-value-ratio` refused, rank 2 check) | `139ed4b`, `b30bcc1` (search side inside `f932032`) | pins `7596eaf`, `f62bfc8` |
+| data (FICS BPGN, `--human-data`) | `c7dc2aa`, `22f466c`, `1c9edeb`, `c44bb51` (train.py hook inside `625f97f`) | `7944b09`, pin `4c97b0a` |
+| runs (launchers, `--engine-wait-head`, arena `wait_head`) | `5edc683` | `eb1dab2`, pin `2101eb0`, `4ca10e1`, `8bf8dd5`, `12fd1b4`, `cf4c0fb`, `0e4fadf` |
+
+Working trees at the start of the check: fork clean (only ignored `engine/models/`, `__pycache__`, build dirs);
+main clean except the untracked `arena/openings_bughouse_scores.json.partial` (not from this round, left alone).
+Two commits carry another package's hunks (`f932032` holds selfplay's rank 9 search side, `625f97f` holds data's
+`--human-data` hook); both are recorded in their packages' reports and nothing was rewritten.
+
+### 15.2 Build and suites (under `nice -n 10`, load 6-16, other agents' jobs on the Mac)
+
+| Check | Result |
+|---|---|
+| `cmake -S engine -B engine/build-x8 -G Ninja -DCMAKE_BUILD_TYPE=Release -DHIVEMIND_BACKEND=onnxruntime -DHIVEMIND_USE_CCACHE=OFF`, `cmake --build -j4` at `5edc683` | OK, 40/40 steps, 4 search workers. Warnings only (unused lambda capture, unused test constants, and `agent.cc:4051` `&&` within `\|\|`, which is upstream code from `4a49c35`) |
+| C++ `build-x8/tests/hivemind_tests --gtest_filter=-MateRaceTest.MeasureFrozenRaceOnTheGame` (`HIVEMIND_COREML=off`) | 689 tests: 688 passed, 1 failed (`SearchBalanceSelfPlay.StateDumpDoesNotChangeTheRunAndReanalyseReproducesIt`, the known 4-worker failure), 160 s |
+| The round's new gtests one process each (`ctest -R` WaitHead, SearchOptions, EnhancedChecks, VarianceScaledCpuct, ForcedPlayout*, RealRulesRecordReanalyses, StrengthPlanSearchOptions) | 26/26 passed: each initialises Fairy-Stockfish on its own, as PACE's ctest needs |
+| Fork Python `uv run --offline pytest -q tests` (`5edc683`) | 604 tests: 595 passed, 9 failed, 565 s: exactly the 9 known (6 `tests/data/test_archive.py` and 2 `tests/test_cli_rl_loop.py` bsdtar `--compare`, `test_rl_loop_search_balance.py::test_a_challenger_plan_runs_end_to_end`) |
+| Main `.venv/bin/python -m pytest -q arena/tests tests/cluster` (pin `5edc683`) | 793 passed, 1 skipped, 0 failed, 254 s |
+
+No failure outside the known lists, so no fix was needed in this check.
+
+### 15.3 Dry runs (this Mac, real checkout and pin; no squeue, so `gate2_match.sh` merges only)
+
+`DRY_RUN=1 BUILD=1 bash cluster/launch_strength_run.sh`: exit 0, nothing left under `runs/`.
+
+```
+DRY_RUN sbatch --parsable -A paceship-bughouse -q inferno -N1 -n6 --mem=64G --gres=gpu:rtx_6000:1 -t 4:00:00 -J lb_strength1 -o lb_strength1_%j.log --wrap cd <repo> && CMAKE_BUILD_PARALLEL_LEVEL=2 bash cluster/build.sh && bash -c '. cluster/env.sh && bash cluster/build_sp1.sh'
+build: dry10527 (lb_strength1)
+DRY_RUN env MAX_ITER=3 RUN=strength1 RUNS_DIR=runs/full WIDE=1 ITERS=2 GAMES_PER_ITER=10000 WAVE2_EXTRA=--real-rules --pace --league --gate2 --gate2-rule equal_first --gate2-game-rules real --league-shares 0.5,0,0.5 --league-fixed-model <repo>/third_party/wave2-hivemind/engine/models/twin-s-clock-wide.onnx --train-heads strength WORKERS=3 SEGMENT_GAMES=500 sbatch --parsable -J full_strength1 --dependency=singleton cluster/wave2_iterate.sbatch   (x2, afterok:dry10527 via the shim)
+DRY_RUN sbatch --parsable cluster/full_run_watchdog.sh
+gate2 incumbent: GATE2_RULES=real bash cluster/gate2_match.sh <scratch>/strength1 incumbent .../twin-s-clock-wide.onnx (net dir 42588f4cb00831ef, after the build dry10527)
+```
+
+`DRY_RUN=1 BUILD_FROM=strength1 DRY_BUILD_LINE="build: dry10527 ..." bash cluster/launch_time_run.sh` (the second
+launch takes the first one's build id): exit 0, nothing left under `runs/`, checkout not moved.
+
+```
+shared build: dry10527 (from strength1)
+DRY_RUN: would check BUILD_ID dry10527 with sacct (COMPLETED: no dependency)
+DRY_RUN sbatch --parsable -J tg_time1 -o tg_time1_%j.log --dependency=afterok:dry10527 cluster/think_gain_check.sbatch
+DRY_RUN env MAX_ITER=3 RUN=time1 RUNS_DIR=runs/full WIDE=1 ITERS=2 GAMES_PER_ITER=10000 WAVE2_EXTRA=--real-rules --pace --league --think-labels --think-policy --think-weight 0.1 --gate2 --gate2-rule time_first --gate2-game-rules real --league-shares 0.5,0,0.5 --league-fixed-model <repo>/third_party/wave2-hivemind/engine/models/twin-s-clock-wide.onnx --train-heads time --wait-head --engine-wait-head true --think-timing WORKERS=3 SEGMENT_GAMES=500 sbatch --parsable -J full_time1 --dependency=singleton cluster/wave2_iterate.sbatch   (x2, afterok:dry10527:<tg>)
+DRY_RUN sbatch --parsable cluster/full_run_watchdog.sh
+gate2 incumbent: GATE2_RULES=real bash cluster/gate2_match.sh <scratch>/time1 incumbent .../twin-s-clock-wide.onnx (after the build dry10527)
+```
+
+Both print the status command `python3 cluster/league_pilot_status.py runs/full/<run>` (equal-arm trend for
+strength1, free-arm trend with the equal arm beside it for time1) and a 130 GPU-h cap each. The engine-flag preflight
+lines ("build-sp1 / build-ninja list no --sit-plane ...") are this Mac's old builds, which the BUILD job replaces.
+
+### 15.4 Wait-head self-play smoke (zero head = no change)
+
+One-worker build `engine/build-x8-1w` (as build-x8 plus `-DHIVEMIND_SEARCH_WORKERS=1`, target `hivemind` only),
+because 4-worker self-play is not reproducible. `selfplay --games 4 --nodes 64 --parallel-games 1 --seed 4242
+--fairy-stockfish-mate-nodes 0 --record-state-output ...` with the real-rules engine options rl-loop passes
+(`wave2.from_args(--wave2 --real-rules).engine_args()`: `--durative-tree true --sit-gate false --sit-plane always
+--sitoff-ms 0 --flag-loss true --instant-transfer false --base-mix 60000:0.25,120000:0.25,180000:0.35,300000:0.15
+--seat-move-times true --blockable-check-not-mate true --fifty-move-draw false`), 4 games, 371 recorded roots, about
+70 s each. Harness and outputs: `scratchpad/int_smoke/` (`run.sh`).
+
+| Run | Network | `--wait-head` | games.pgn (less Date) / game lines / states.jsonl |
+|---|---|---|---|
+| heads_off, heads_off2 | heads (zero wait) | false | reference |
+| heads_on2, heads_on3 | heads (zero wait) | true | identical |
+| nowait_on | heads without `wait` | true | identical |
+| wide_off | plain it13 widened | false | identical |
+| heads_on (first run) | heads (zero wait) | true | **differs** from game 2, record ~51 |
+
+With the switch on, stdout ends "selfplay wait head: on, the network has wait output" (or "no wait output"); with it
+off that line is absent, as before. The one differing run was the first, made while both Python suites were running
+(load ~15). Its repeats with the same settings (heads_on2, heads_on3, at load 8-9) match the reference byte for byte,
+so the difference is not the head. The first divergence is a seat's `elapsed` column in `seat_clocks.tsv`, which
+points at a wall-clock path in the one-worker search under load (`mate_probe.cc`'s ms deadline or `agent.cc`'s
+stall checks are candidates; not traced). This is the same kind of load dependence as 13.5's.
+
+### 15.5 Not done or still open
+
+* Nothing pushed, nothing on PACE. Before launching: push `talisman/wave2` (`5edc683`) and `custom-engine`; then
+  `BUILD=1 bash cluster/launch_strength_run.sh`, and `BUILD_FROM=strength1 bash cluster/launch_time_run.sh`.
+* TensorRT binding of the `wait` output (engine.cc) is not compiled here (no CUDA). The PACE build's ctest and one
+  load of a headed network are its first check. Before `1c0cfde` TensorRT refused any network with a `wait` output.
+* Known gap, unchanged: in self-play the fixed it13 league opponent plays inside our engine, not stock upstream;
+  only the gate2 arms (which the trend table reads) are against stock upstream it13.
+* The 100 ms tournament match never uses the wait head (the tournament command has no option for it).
+* strength1 runs with the KL anchor off (`KL_ANCHOR=0.05` turns it on; finite in the runs agent's 1-iteration smoke).
+* Rank 2 (deeper targets): the playout cap exists only through `--search-balance`, which rl-loop refuses with
+  `--league` / `--pace`, so neither run can use it.
+* Not wired into rl-loop or launchers: forced playouts / policy-target pruning (selfplay and reanalyse flags only),
+  the search options (UCI and arena player options; the tournament tool has only cpuct-init and fpu-reduction),
+  `--human-data` (trainer flags only), the SPRT harness's repeat calls (no wrapper or cron).
+* Not built: the end-of-game pocket/material aux heads (rank 7's other half); a stored search prior for surprise
+  weighting (recomputed from the init checkpoint); a cPUCT "factor" knob; a first-visit-only enhanced-checks bonus;
+  the real-rules re-measure of the hoarding threshold (critique 17).
+* Not measured: real-rules self-play speed under pace on PACE (the 130 GPU-h caps guard it), twin-m ms/node, any
+  strength effect of any flag. FP16 networks with a `wait` output are not tested.
+* The bit-exact default parity of the 4-worker build on a real network is not shown (one-worker builds and probe
+  networks only), and one-worker self-play is itself not reproducible under heavy load (15.4).
+* As before: the 4-worker `SearchBalanceSelfPlay` failure, the 8 bsdtar failures and the search-balance end-to-end
+  test.
+* Build dir added in this check: `engine/build-x8-1w` (one search worker, only the `hivemind` target built).
