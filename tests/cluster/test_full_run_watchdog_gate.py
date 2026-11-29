@@ -1,6 +1,7 @@
-"""The watchdog's gate rule: the last finished iteration under 0.40 against it13 cancels the run. Without gate2 it
-reads results.tsv vs_it13 (the 100 ms gate) as before; an iteration with a gate2 decision (stages/gate2.done) whose
-candidate has an equal arm is read at that arm's score. Against the fake Slurm (tests/cluster/fake_slurm).
+"""The watchdog's gate rule: the last finished iteration under 0.40 against it13 cancels the run. Without gate2, or
+with gate2 under the default sum rule or an exploiter gate, it reads results.tsv vs_it13 (the 100 ms gate) as before;
+an iteration whose gate2 decision (stages/gate2.done) was taken under equal_first or sprt and whose candidate has an
+equal arm is read at that arm's score. Against the fake Slurm (tests/cluster/fake_slurm).
     .venv/bin/python -m pytest tests/cluster/test_full_run_watchdog_gate.py -q
 """
 
@@ -16,9 +17,9 @@ WATCHDOG = os.path.join(REPO, "cluster", "full_run_watchdog.sh")
 HEADER = "iteration\tgames\tpositions\tflag_games\trepeat_records\tarrival_labels\tvs_generator\tvs_it13\telo_vs_it13\tpromoted"
 
 
-def run(tmp, rows, gate2=None):
-    """rows: (iteration, vs_it13) for results.tsv ("" = no value); gate2: {iteration: equal arm score, or a raw
-    gate2.done dict}. Returns (watchdog.log, state of full_<RUN>)."""
+def run(tmp, rows, gate2=None, rule="equal_first"):
+    """rows: (iteration, vs_it13) for results.tsv ("" = no value); gate2: {iteration: equal arm score (a gate2.done
+    under `rule`), or a raw gate2.done dict}. Returns (watchdog.log, state of full_<RUN>)."""
     q = tmp / "q"
     q.mkdir(parents=True)
     env = {**os.environ, "FAKE_SLURM_Q": str(q), "USER": os.environ.get("USER", "me")}
@@ -35,7 +36,8 @@ def run(tmp, rows, gate2=None):
         st = root / "runs" / it / "stages"
         st.mkdir(parents=True)
         done = g if isinstance(g, dict) else {"candidate": {"sha16": "0123456789abcdef", "equal": {"score": g},
-                                                            "free": {"score": 0.6}}, "promoted": False}
+                                                            "free": {"score": 0.6}}, "promoted": False,
+                                              "settings": {"rule": rule}}
         (st / "gate2.done").write_text(json.dumps(done))
     wd = {**env, "RUN": "g1", "RUNS_DIR": str(tmp / "full"), "MONITOR": "0", "POLL_S": "0", "LIFE_S": "0"}
     r = subprocess.run(["bash", WATCHDOG], env=wd, capture_output=True, text=True, cwd=REPO, timeout=60)
@@ -58,7 +60,7 @@ def test_without_gate2_a_passing_100ms_score_cancels_nothing(tmp_path, score):
 def test_the_gate2_equal_arm_overrides_a_passing_100ms_score(tmp_path):
     log, state = run(tmp_path, [("rl-it1", "0.50"), ("rl-it2", "0.55")], gate2={"rl-it2": 0.31})
     assert state == "CANCELLED"
-    assert "rl-it2 gate2 equal arm under 0.40 vs it13: 0.310 (100 ms vs_it13 0.55)" in log
+    assert "rl-it2 gate2 equal arm under 0.40 vs the gate2 pool: 0.310 (100 ms vs_it13 0.55)" in log
 
 
 def test_a_passing_gate2_equal_arm_overrides_a_failing_100ms_score(tmp_path):
@@ -69,14 +71,15 @@ def test_a_passing_gate2_equal_arm_overrides_a_failing_100ms_score(tmp_path):
 def test_gate2_counts_without_a_100ms_score(tmp_path):
     # e.g. an exploit run whose fixed match is match_floor: results.tsv has no vs_it13
     log, state = run(tmp_path, [("rl-it1", ""), ("rl-it2", "")], gate2={"rl-it2": 0.22})
-    assert state == "CANCELLED" and "rl-it2 gate2 equal arm under 0.40 vs it13: 0.220 (100 ms vs_it13 n/a)" in log
+    assert state == "CANCELLED" and "rl-it2 gate2 equal arm under 0.40 vs the gate2 pool: 0.220 (100 ms vs_it13 n/a)" in log
     log, state = run(tmp_path / "b", [("rl-it1", ""), ("rl-it2", "")])
     assert state == "PENDING" and "CANCEL" not in log
 
 
 def test_the_last_scored_iteration_decides_and_gate2_without_equal_falls_back(tmp_path):
     # rl-it2's gate2 has only a fairy arm: the 100 ms score of rl-it2 decides
-    fairy_only = {"candidate": {"sha16": "0123456789abcdef", "equal": None, "fairy": {"score": 0.1}}}
+    fairy_only = {"candidate": {"sha16": "0123456789abcdef", "equal": None, "fairy": {"score": 0.1}},
+                  "settings": {"rule": "sprt"}}
     log, state = run(tmp_path, [("rl-it1", "0.50"), ("rl-it2", "0.33")], gate2={"rl-it1": 0.20, "rl-it2": fairy_only})
     assert state == "CANCELLED" and "last iteration under 0.40 vs it13: rl-it2" in log
     # an older iteration's failing gate2 does not count once a later iteration passes
@@ -85,3 +88,20 @@ def test_the_last_scored_iteration_decides_and_gate2_without_equal_falls_back(tm
     # a broken gate2.done is ignored (the 100 ms score decides)
     log, state = run(tmp_path / "c", [("rl-it1", "0.50")], gate2={"rl-it1": {"candidate": "junk"}})
     assert state == "PENDING" and "CANCEL" not in log
+
+
+@pytest.mark.parametrize("settings", [{}, {"rule": "sum"}, {"rule": "sprt", "exploit": "it13"},
+                                      {"exploit": "fairy"}])
+def test_sum_and_exploit_gate2_runs_read_vs_it13_as_before(tmp_path, settings):
+    """Review 2026-11-28: the equal-arm reading changed the cancel rule of every --gate2 run (league1 under sum, the v3
+    exploit arms xit13a / xfairya) without a flag. Only gate2.done settings with rule equal_first or sprt (a run
+    launched with --gate2-rule) are read at the equal arm."""
+    done = {"candidate": {"sha16": "0123456789abcdef", "equal": {"score": 0.31}, "free": {"score": 0.6}},
+            "promoted": False, "settings": settings}
+    log, state = run(tmp_path, [("rl-it1", "0.50"), ("rl-it2", "0.55")], gate2={"rl-it2": done})
+    assert state == "PENDING" and "CANCEL" not in log
+    # an exploit arm without vs_it13 (match_floor): no gate-cancel, as before a8881bc
+    log, state = run(tmp_path / "b", [("rl-it1", ""), ("rl-it2", "")], gate2={"rl-it2": done})
+    assert state == "PENDING" and "CANCEL" not in log
+    log, state = run(tmp_path / "c", [("rl-it1", "0.50"), ("rl-it2", "0.35")], gate2={"rl-it2": done})
+    assert state == "CANCELLED" and "last iteration under 0.40 vs it13: rl-it2" in log

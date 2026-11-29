@@ -6,9 +6,11 @@
 # Every 30 minutes while a full_<RUN> job is left:
 #   crash    a full_<RUN> job FAILED or ran out of memory (the next job would repeat it)  -> cancel the chain
 #   gate     the last finished iteration scores under 0.40 against it13 (results.tsv vs_it13) -> cancel the chain;
-#            an iteration with a gate2 decision (runs/rl-itN/stages/gate2.done, rl-loop --gate2) whose candidate has
-#            an equal arm is read at that arm's score instead (equal pace, the run's rules) and counts even without
-#            a vs_it13 value; a run without gate2 reads vs_it13 as before
+#            an iteration whose gate2 decision (runs/rl-itN/stages/gate2.done) was taken under an equal-arm rule
+#            (rl-loop --gate2-rule equal_first or sprt: settings "rule"; not an --exploit gate) and whose candidate
+#            has an equal arm is read at that arm's score instead (equal pace against the gate2 pool, the run's
+#            rules) and counts even without a vs_it13 value; any other run (no gate2, or gate2 under the default sum
+#            rule, or an exploiter) reads vs_it13 as before
 #   pilot    the league pilot's engine build lb_<RUN> or think check tg_<RUN> FAILED, ran out of memory or timed out
 #            (the chain waits on them and would stay pending forever)                    -> cancel the chain
 #   shared   a job listed by id in RUN_ROOT/pilot_jobs.tsv (build, think_check rows; e.g. an exploit run's chain waits
@@ -199,8 +201,10 @@ import csv, json, os, sys
 def equal(it):
     try:
         g = json.load(open(os.path.join(sys.argv[2], it, "stages", "gate2.done")))
+        if g["settings"].get("rule") not in ("equal_first", "sprt") or "exploit" in g["settings"]:
+            return None  # sum (league1, the v3 exploit arms) and exploiter gates: vs_it13 as before
         return float(g["candidate"]["equal"]["score"])
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
 rows = [(r, equal(r.get("iteration") or "")) for r in csv.DictReader(open(sys.argv[1]), delimiter="\t")]
 rows = [(r, e) for r, e in rows if e is not None or r.get("vs_it13")]
@@ -210,7 +214,7 @@ r, e = rows[-1]
 if e is None:
     sys.exit(0 if float(r["vs_it13"]) < 0.40 else 1)
 if e < 0.40:
-    print("%s gate2 equal arm under 0.40 vs it13: %.3f (100 ms vs_it13 %s)" % (r["iteration"], e, r.get("vs_it13") or "n/a"))
+    print("%s gate2 equal arm under 0.40 vs the gate2 pool: %.3f (100 ms vs_it13 %s)" % (r["iteration"], e, r.get("vs_it13") or "n/a"))
     sys.exit(0)
 sys.exit(1)' "$tsv" "$ROOT/runs"); then
       cancel "${gate:-last iteration under 0.40 vs it13: $(tail -1 "$tsv")}"; break
