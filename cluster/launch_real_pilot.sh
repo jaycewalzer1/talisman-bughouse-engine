@@ -30,6 +30,13 @@
 #            nothing is submitted. BUILD=1 instead moves the checkout to the pin (clean checkout, no other jobs of
 #            yours queued: ALLOW_BUSY=1 overrides) and submits the build (lb_<RUN>: cluster/build.sh, then
 #            cluster/build_sp1.sh, as cluster/launch_league_pilot.sh); everything below waits on it.
+#   BUILD_ID=<lb_ job id> (BUILD=0): a second run from the same checkout waits on a build another launch submitted
+#            (cluster/launch_strength_run.sh / launch_time_run.sh, docs/time_strength_runs.md section 11). No pull and
+#            no checkout move: $W2 must already be at the pin (refused otherwise); the engines may still be missing
+#            (that build makes them), rl-loop must already list what the switches need. sacct first, as
+#            launch_exploit_pilot.sh: COMPLETED -> no dependency, PENDING/RUNNING -> afterok, failed or unknown ->
+#            refused. The chain and the incumbent's arms wait on it and RUN_ROOT/pilot_jobs.tsv gets its build row
+#            (the watchdog cancels the run if it fails). Without BUILD_ID nothing changes.
 # Then, in this order:
 #   THINK=1  cluster/think_gain_check.sbatch (-J tg_<RUN>), as the league pilot.
 #   chain    cluster/launch_full_run.sh (unchanged). Its chain jobs wait (afterok) on the build and the think check
@@ -58,6 +65,12 @@ PACE="${PACE:-1}"; LEAGUE="${LEAGUE:-0}"; THINK="${THINK:-0}"; GATE2="${GATE2:-1
 GATE2_RULE="${GATE2_RULE:-equal_first}"
 EXTRA="${EXTRA:-}"
 RESUME="${RESUME:-0}"
+BUILD_ID="${BUILD_ID:-}"
+if [ -n "$BUILD_ID" ]; then
+  case "$BUILD_ID" in *[!0-9]*) [ "$DRY_RUN" = 1 ] || { echo "BUILD_ID is a Slurm job id" >&2; exit 1; } ;; esac
+  [ "${BUILD:-0}" = 1 ] && { echo "BUILD_ID waits on another launch's build: not with BUILD=1" >&2; exit 1; }
+  NO_PULL=1   # never move the checkout under the run that submitted the build
+fi
 for v in DRY_RUN BUILD PACE LEAGUE THINK GATE2 RESUME; do
   case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac
 done
@@ -197,6 +210,17 @@ check() {  # prints one line per thing the switches on need and the checkout lac
   return 0
 }
 missing=$(check)
+if [ -n "$BUILD_ID" ] && [ -n "$missing" ]; then
+  # The shared build makes the engines; the checkout and rl-loop must already be right (nothing moves them here).
+  left=$(grep -v -e "^$SP_ENGINE_BIN " -e "^$MATCH_ENGINE_BIN " <<<"$missing" || true)
+  if [ -n "$left" ]; then
+    echo "refused with BUILD_ID=$BUILD_ID (no checkout move, no build here):" >&2
+    sed 's/^/  /' <<<"$left" >&2
+    exit 1
+  fi
+  sed "s/^/the build $BUILD_ID makes: /" <<<"$missing"
+  missing=""
+fi
 build_wrap="cd $PWD && CMAKE_BUILD_PARALLEL_LEVEL=2 bash cluster/build.sh && bash -c '. cluster/env.sh && bash cluster/build_sp1.sh'"
 if [ -n "$missing" ] && [ "$BUILD" != 1 ]; then
   echo "not ready for the switches on:" >&2
@@ -239,6 +263,21 @@ if [ "$BUILD" = 1 ]; then
         -J "lb_$RUN" -o "lb_${RUN}_%j.log" --wrap "$build_wrap")
   deps+=("$B")
   echo "build: $B (lb_$RUN, log lb_${RUN}_$B.log)"
+fi
+BUILD_TSV=""
+if [ -n "$BUILD_ID" ]; then
+  BUILD_TSV="$BUILD_ID"
+  if [ "$DRY_RUN" = 1 ]; then echo "DRY_RUN: would check BUILD_ID $BUILD_ID with sacct (COMPLETED: no dependency)" >&2; B="$BUILD_ID"
+  else
+    st=$(sacct -n -X -j "$BUILD_ID" -o State 2>/dev/null | awk 'NF { print $1; exit }' || true)
+    [ -n "$st" ] || st=$(squeue -h -j "$BUILD_ID" -o %T 2>/dev/null | head -1 || true)
+    case "$st" in
+      COMPLETED) echo "shared build $BUILD_ID: COMPLETED, nothing to wait for" ;;
+      PENDING|RUNNING|CONFIGURING|COMPLETING|REQUEUED|RESIZING|SUSPENDED) echo "shared build $BUILD_ID: $st, waiting on it"; B="$BUILD_ID" ;;
+      *) echo "BUILD_ID=$BUILD_ID: ${st:-unknown to sacct and squeue}: cannot be waited on" >&2; exit 1 ;;
+    esac
+  fi
+  [ -n "$B" ] && deps+=("$B")
 fi
 
 # ------------------------------------------------------------------ the incumbent's file (WIDE=1: it13 widened)
@@ -290,7 +329,7 @@ EOF
   fi
 fi
 rc=0
-env -u CONFIG -u BALANCE -u PACE -u LEAGUE -u THINK -u GATE2 -u GATE2_RULE -u BUILD -u EXTRA \
+env -u CONFIG -u BALANCE -u PACE -u LEAGUE -u THINK -u GATE2 -u GATE2_RULE -u BUILD -u BUILD_ID -u EXTRA \
   PATH="${shim:+$shim:}$PATH" RUN="$RUN" WAVE2_EXTRA="$flags" WIDE="$WIDE" ITERS="$ITERS" \
   GAMES_PER_ITER="$GAMES_PER_ITER" WORKERS="$WORKERS" SEGMENT_GAMES="$SEGMENT_GAMES" GPU_HOURS="$GPU_HOURS" \
   CHAIN="$CHAIN" RESUME="$RESUME" NO_PULL=1 DRY_RUN="$DRY_RUN" bash "$LAUNCH" || rc=$?
@@ -301,7 +340,7 @@ if [ "$rc" != 0 ]; then
 fi
 ROOT="$RUNS_DIR/$RUN"
 if [ "$DRY_RUN" != 1 ]; then
-  { [ -n "$B" ] && printf 'build\t%s\n' "$B"; [ -n "$T" ] && printf 'think_check\t%s\n' "$T"; true; } >> "$ROOT/pilot_jobs.tsv"
+  { [ -n "${BUILD_TSV:-$B}" ] && printf 'build\t%s\n' "${BUILD_TSV:-$B}"; [ -n "$T" ] && printf 'think_check\t%s\n' "$T"; true; } >> "$ROOT/pilot_jobs.tsv"
 fi
 
 # ------------------------------------------------------------------ WIDE=1: the lineage starts from this file
