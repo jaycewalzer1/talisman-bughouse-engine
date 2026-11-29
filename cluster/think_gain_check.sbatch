@@ -17,10 +17,18 @@
 #                value, WDL and move priors equal it13's within TOL; the probe's think gain and value match Python
 #                ONNX Runtime on the engine's own input planes (`hivemind dumpplanes`) within TOL (TensorRT is FP16)
 #   uci_search   a 64-node search prints `info string think_gain` with the headed network and nothing with it13
+# WAIT_PROBE=1 (default 0: none of these run, the check is as before; cluster/launch_time_run.sh sets it) adds the
+# wait head (docs/time_strength_runs.md section 11), whose TensorRT binding is otherwise first loaded by time1's gate:
+#   wait_headed  python -m hivemind.time_strength add-heads --wait on it13's checkpoint (parity checked; wait = 0)
+#   wait_probe   that network with a random wait last layer, exported the same way
+#   wait_compare the engine's `policy` command on POSITIONS positions: the zero-wait network prints "Wait offset"
+#                0 0 and it13's value, WDL and priors within TOL, with UseWaitHead true as well; the probe's offsets
+#                match Python ONNX Runtime's "wait" output on the engine's own input planes within TOL, and with
+#                UseWaitHead true its pass prior moves the way of the offset (the line says "(applied)")
 #   sbatch cluster/think_gain_check.sbatch                    (OUT defaults to runs/think_gain_check/<job id>)
 #   DRY_RUN=1 bash cluster/think_gain_check.sbatch            prints the plan, runs nothing
 #   OUT=/tmp/tg ENGINE=<ONNX Runtime build>/hivemind bash cluster/think_gain_check.sbatch   (a local run on the Mac)
-# Variables: OUT, W2 (wave2-hivemind checkout), ENGINE, IT13_ONNX, IT13_PT, POSITIONS, SEED, TOL.
+# Variables: OUT, W2 (wave2-hivemind checkout), ENGINE, IT13_ONNX, IT13_PT, POSITIONS, SEED, TOL, WAIT_PROBE.
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(git rev-parse --show-toplevel)}"
 [ -n "${SLURM_JOB_ID:-}" ] && [ "${DRY_RUN:-0}" != 1 ] && source cluster/env.sh
@@ -36,6 +44,8 @@ IT13_PT="${IT13_PT:-}"
 POSITIONS="${POSITIONS:-50}"
 SEED="${SEED:-0}"
 TOL="${TOL:-2e-2}"
+WAIT_PROBE="${WAIT_PROBE:-0}"
+case "$WAIT_PROBE" in 0|1) ;; *) echo "WAIT_PROBE is 0 or 1" >&2; exit 2 ;; esac
 # Absolute paths: add-head and the probe run inside W2, and the engine runs with its own folder as cwd, so a path
 # relative to the repo root would land in, or be looked up from, the wrong folder.
 abspath() { case "$1" in ""|/*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
@@ -51,6 +61,11 @@ if [ "${DRY_RUN:-0}" = 1 ]; then
   echo "  probe: $HEADED/$NET-probe.onnx (random think_gain last layer)"
   echo "  compare: $PY $OUT/think_gain_check.py compare --engine $ENGINE --it13 $IT13_ONNX --positions $POSITIONS --tol $TOL"
   echo "  uci_search: $PY $OUT/think_gain_check.py search --engine $ENGINE --it13 $IT13_ONNX"
+  if [ "$WAIT_PROBE" = 1 ]; then
+    echo "  wait_headed: $W2PY -m hivemind.time_strength add-heads --checkpoint ${IT13_PT:-<fetched clock-it13-checkpoint>} --out $OUT/wait --wait"
+    echo "  wait_probe: $OUT/wait/wait-probe.onnx (random wait last layer)"
+    echo "  wait_compare: $PY $OUT/think_gain_check.py wait --engine $ENGINE --it13 $IT13_ONNX --positions $POSITIONS --tol $TOL"
+  fi
   exit 0
 fi
 
@@ -84,6 +99,7 @@ headed() {
 print(fetch_network("clock-it13-checkpoint", Path("artifacts/distill/twin-s-clock-it13").resolve()))' | tail -n 1)
   fi
   [ -f "$pt" ] || { echo "no it13 checkpoint at '$pt'"; return 1; }
+  printf '%s\n' "$pt" > "$OUT/it13_checkpoint.txt"  # the wait checks (WAIT_PROBE=1) start from the same file
   (cd "$W2" && "$W2PY" -m hivemind.think add-head --checkpoint "$pt" --out "$HEADED") || return 1
   # add-head names its files after the checkpoint; the checks below use one name.
   local stem; stem=$(basename "$pt" .pt)
@@ -129,7 +145,7 @@ from tools.upstream_check import random_positions  # noqa: E402
 
 
 class Uci:
-    def __init__(self, engine, model):
+    def __init__(self, engine, model, options=()):
         self.proc = subprocess.Popen([engine, "--model", model], cwd=Path(engine).parent, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         self.send("uci")
@@ -138,6 +154,8 @@ class Uci:
         # The flag time model: the planes are TimeState::legacy(team, false), as dumpplanes writes them.
         self.send("setoption name TimeModel value flag")
         self.send("setoption name TimeAdvantage value false")
+        for option in options:
+            self.send(option)
 
     def send(self, line):
         self.proc.stdin.write(line + "\n")
@@ -170,7 +188,7 @@ class Uci:
 
 
 def parse_policy(lines):
-    out = {"think": None, "A": {}, "B": {}}
+    out = {"think": None, "wait": None, "wait_applied": None, "A": {}, "B": {}}
     board = None
     for line in lines:
         s = line.strip()
@@ -180,6 +198,9 @@ def parse_policy(lines):
             out["wdl"] = [float(x) for x in s.split()[1:4]]
         elif s.startswith("Think gain:"):
             out["think"] = [float(x) for x in s.split()[2:4]]
+        elif s.startswith("Wait offset:"):
+            out["wait"] = [float(x) for x in s.split()[2:4]]
+            out["wait_applied"] = "(applied)" in s
         elif s.startswith("Board A"):
             board = "A"
         elif s.startswith("Board B"):
@@ -274,19 +295,95 @@ def search(args):
     return 1 if failures else 0
 
 
+def pass_prior(board):
+    """The pass entry's prior of one board's printed policy (None when not listed)."""
+    for move, p in board.items():
+        if move.lower() in ("pass", "0000", "@@@@"):
+            return p
+    return None
+
+
+def wait(args):
+    """WAIT_PROBE=1: the zero-wait network is no change, the probe's offsets are ONNX Runtime's, and UseWaitHead
+    true applies them."""
+    jobs = random_positions(args.positions, args.seed)
+    use = ["setoption name UseWaitHead value true"]
+    results = {}
+    for name, model, options in (("it13", args.it13, ()), ("zero", args.wait_zero, ()), ("zero_on", args.wait_zero, use),
+                                 ("probe", args.wait_probe, ()), ("probe_on", args.wait_probe, use)):
+        uci = Uci(args.engine, model, options)
+        try:
+            results[name] = [uci.policy(job) for job in jobs]
+        finally:
+            uci.close()
+    failures = []
+    worst = {"zero_offset": 0.0, "zero_vs_it13": 0.0, "probe_offset": 0.0}
+    if any(r["wait"] is not None for r in results["it13"]):
+        failures.append("it13 printed a wait offset")
+    for name in ("zero", "zero_on"):
+        for i, (plain, zero) in enumerate(zip(results["it13"], results[name])):
+            if zero["wait"] is None:
+                failures.append(f"pos {i}: {name} printed no wait offset")
+                continue
+            worst["zero_offset"] = max(worst["zero_offset"], *(abs(w) for w in zero["wait"]))
+            diffs = [abs(plain["value"] - zero["value"])] + [abs(a - b) for a, b in zip(plain["wdl"], zero["wdl"])]
+            for board in "AB":
+                if set(plain[board]) != set(zero[board]):
+                    failures.append(f"pos {i} board {board}: {name} move set differs")
+                diffs += [abs(plain[board][m] - zero[board].get(m, math.inf)) for m in plain[board]]
+            worst["zero_vs_it13"] = max(worst["zero_vs_it13"], max(diffs))
+    planes = engine_planes(args.engine, jobs, Path(args.out))
+    reference = onnx_outputs(args.wait_probe, planes)
+    if "wait" not in reference:
+        failures.append("the probe ONNX has no wait output")
+    else:
+        expected = reference["wait"].astype(np.float64).reshape(len(jobs), 2)
+        for i, probe in enumerate(results["probe"]):
+            if probe["wait"] is None:
+                failures.append(f"pos {i}: the probe printed no wait offset")
+                continue
+            worst["probe_offset"] = max(worst["probe_offset"], float(np.abs(expected[i] - probe["wait"]).max()))
+            if probe["wait_applied"]:
+                failures.append(f"pos {i}: the probe says applied with UseWaitHead false")
+        spread = float(expected.std(axis=0).min())
+        if spread < 1e-3:
+            failures.append(f"the probe's wait offset barely varies (std {spread:.2e}): the check would prove nothing")
+        moved = 0
+        for i, (off, on) in enumerate(zip(results["probe"], results["probe_on"])):
+            if not on["wait_applied"]:
+                failures.append(f"pos {i}: UseWaitHead true does not say applied")
+            for board, w in zip("AB", expected[i]):
+                p_off, p_on = pass_prior(off[board]), pass_prior(on[board])
+                if p_off is None or p_on is None or abs(w) < 0.1:
+                    continue
+                moved += 1
+                if (p_on - p_off) * w <= 0:
+                    failures.append(f"pos {i} board {board}: offset {w:+.3f} moved the pass prior "
+                                    f"{p_off:.4f} -> {p_on:.4f}")
+        if not moved:
+            failures.append("no position listed a pass prior to check UseWaitHead against")
+    failures += [f"{k} {v:.3e} > tol {args.tol}" for k, v in worst.items() if not v <= args.tol]
+    report = {"positions": len(jobs), "tol": args.tol, "worst": worst, "failures": failures[:20]}
+    (Path(args.out) / "wait_compare.json").write_text(json.dumps(report, indent=1) + "\n")
+    print(json.dumps(report))
+    return 1 if failures else 0
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("compare", "search"))
+    parser.add_argument("command", choices=("compare", "search", "wait"))
     parser.add_argument("--engine", required=True)
     parser.add_argument("--it13", required=True)
     parser.add_argument("--headed", required=True)
     parser.add_argument("--probe", required=True)
+    parser.add_argument("--wait-zero")
+    parser.add_argument("--wait-probe")
     parser.add_argument("--positions", type=int, default=50)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--tol", type=float, default=2e-2)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
-    return {"compare": compare, "search": search}[args.command](args)
+    return {"compare": compare, "search": search, "wait": wait}[args.command](args)
 
 
 if __name__ == "__main__":
@@ -298,6 +395,39 @@ check compare "policy: it13 / headed / probe on $POSITIONS positions vs ONNX Run
   "$PY" "$OUT/think_gain_check.py" compare "${NETS[@]}" --positions "$POSITIONS" --seed "$SEED" --tol "$TOL" --out "$OUT"
 check uci_search "info string think_gain after a search (headed), none (it13)" \
   "$PY" "$OUT/think_gain_check.py" search "${NETS[@]}" --out "$OUT"
+
+if [ "$WAIT_PROBE" = 1 ]; then
+  WAITD="$OUT/wait"
+  wait_headed() {
+    local pt="${IT13_PT:-$(cat "$OUT/it13_checkpoint.txt" 2>/dev/null)}"
+    [ -f "$pt" ] || { echo "no it13 checkpoint at '$pt'"; return 1; }
+    (cd "$W2" && "$W2PY" -m hivemind.time_strength add-heads --checkpoint "$pt" --out "$WAITD" --wait) || return 1
+    local stem; stem=$(basename "$pt" .pt)
+    cp "$WAITD/$stem-heads.pt" "$WAITD/wait.pt" && cp "$WAITD/$stem-heads.onnx" "$WAITD/wait.onnx"
+  }
+  check wait_headed "it13 + fresh wait head (hivemind.time_strength add-heads --wait), parity checked" wait_headed
+  wait_probe() {
+    (cd "$W2" && "$W2PY" - "$WAITD/wait.pt" "$WAITD" <<'PROBE'
+import sys
+from pathlib import Path
+import torch
+from hivemind.distill.train import export
+source, out = Path(sys.argv[1]), Path(sys.argv[2])
+checkpoint = torch.load(source, map_location="cpu")
+torch.manual_seed(11)
+last = "wait_head.body.2"
+checkpoint["model"][f"{last}.weight"] = torch.randn_like(checkpoint["model"][f"{last}.weight"]) * 0.5
+checkpoint["model"][f"{last}.bias"] = torch.tensor([0.4])
+torch.save(checkpoint, out / "wait-probe.pt")
+export(out, checkpoint["size"], checkpoint_name="wait-probe.pt", path=out / "wait-probe.onnx")
+PROBE
+    )
+  }
+  check wait_probe "the wait network with a random wait last layer" wait_probe
+  check wait_compare "policy: zero wait = it13, probe offsets vs ONNX Runtime, UseWaitHead applies them, tol $TOL" \
+    "$PY" "$OUT/think_gain_check.py" wait "${NETS[@]}" --wait-zero "$WAITD/wait.onnx" \
+    --wait-probe "$WAITD/wait-probe.onnx" --positions "$POSITIONS" --seed "$SEED" --tol "$TOL" --out "$OUT"
+fi
 
 "$PY" - "$TSV" "$OUT/think_check.json" "$(git -C "$W2" rev-parse HEAD)" <<'EOF'
 import csv, json, sys

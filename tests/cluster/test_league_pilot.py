@@ -423,6 +423,22 @@ def test_think_gain_check_resolves_relative_paths():
     assert f"--checkpoint {REPO}/artifacts/it13.pt --out {REPO}/runs/think_gain_check/77/headed" in r.stdout
     assert f"--engine {REPO}/third_party/wave2-hivemind/engine/build-x/hivemind" in r.stdout
     assert "build:" not in r.stdout  # ENGINE given
+    assert "wait_" not in r.stdout  # WAIT_PROBE unset: the check is as before
+
+
+def test_think_gain_check_wait_probe_is_opt_in():
+    """audit 2026-11-29: WAIT_PROBE=1 adds the wait head's TensorRT checks (run locally on the ONNX Runtime engine:
+    PASS); anything else than 0 or 1 is refused."""
+    env = {k: v for k, v in os.environ.items() if k not in ("OUT", "W2", "ENGINE", "IT13_ONNX", "IT13_PT", "PY")}
+    env.update(DRY_RUN="1", SLURM_JOB_ID="77", WAIT_PROBE="1")
+    script_path = os.path.join(REPO, "cluster", "think_gain_check.sbatch")
+    r = subprocess.run(["bash", script_path], env=env, cwd=REPO, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert f"--out {REPO}/runs/think_gain_check/77/wait --wait" in r.stdout
+    assert "wait_probe: " in r.stdout and " wait --engine " in r.stdout
+    r = subprocess.run(["bash", script_path], env={**env, "WAIT_PROBE": "yes"}, cwd=REPO, capture_output=True,
+                       text=True, timeout=60)
+    assert r.returncode == 2 and "WAIT_PROBE is 0 or 1" in r.stderr
 
 
 # ----------------------------------------------------------------------------------------------- FAIRY_BUILD (spec v8 7.1)

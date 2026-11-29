@@ -132,6 +132,10 @@ def test_two_runs_one_checkout_one_build(runs):
     assert all(j["dep"] == f"afterok:{b}:{t},singleton" for j in jobs.values() if j["name"] == "full_time1")
     assert (runs.runs / "strength1" / "pilot_jobs.tsv").read_text() == f"build\t{b}\n"
     assert (runs.runs / "time1" / "pilot_jobs.tsv").read_text() == f"build\t{b}\nthink_check\t{t}\n"
+    # audit 2026-11-29: time1's think check also probes the wait head on TensorRT (WAIT_PROBE=1), strength1 has none
+    assert "WAIT_PROBE=\"1\"" in (runs.q / f"{t}.env").read_text()
+    assert all("WAIT_PROBE" not in (runs.q / f"{n}.env").read_text() for n, j in jobs.items()
+               if j["name"].endswith("strength1"))
     assert f"shared build {b}: PENDING, waiting on it" in r2.stdout
     env = dict(l.split("=", 1) for l in (runs.calls / "launch_env_time1").read_text().splitlines())
     assert env["WAVE2_EXTRA"] == runs.T and env["GPU_HOURS"] == "130" and env["ITERS"] == "3"

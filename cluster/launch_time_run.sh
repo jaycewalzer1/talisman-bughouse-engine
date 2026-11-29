@@ -23,6 +23,8 @@
 #   --gate2 --gate2-rule time_first --gate2-game-rules real: the free arm (our time policy, k160 + think head vs
 #     upstream-it13 k110) is the judged score; the equal arm must be complete and not drop
 #   CAP_CANCEL_RUNNING, EQUAL_FLOOR, GATE2_PROMOTE_Z: as cluster/launch_strength_run.sh (defaults 1, relative, 0)
+#   the think check tg_<RUN> runs with WAIT_PROBE=1: the wait head on the TensorRT engine (cluster/think_gain_check.sbatch:
+#     zero wait = it13, a random wait probe vs ONNX Runtime, UseWaitHead applies it) before any iteration starts
 # Strength-plan items are all off here (they change the trunk or the search, which this run must not).
 # One checkout, two runs (time1 and strength1 at the same time): the first launch pulls and BUILD=1 builds (refused
 # while any job of yours is queued: the pull and the checkout move would change the code under it; ALLOW_BUSY=1
@@ -139,7 +141,7 @@ echo "watchdog: cap cancels running jobs $cr," \
      "$([ "$GATE2_PROMOTE_Z" = 0 ] && echo "(d >= 0 promotes: a promotion is not evidence of a gain)")"
 rc=0
 env -u GATE2_PROMOTE_Z -u THINK_TIMING -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE \
-  CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" EQUAL_FLOOR="$EQUAL_FLOOR" RUN="$RUN" DRY_RUN="$DRY_RUN" BUILD="$BUILD" BUILD_ID="$BUILD_ID" WIDE=1 ITERS="$ITERS" \
+  WAIT_PROBE=1 CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" EQUAL_FLOOR="$EQUAL_FLOOR" RUN="$RUN" DRY_RUN="$DRY_RUN" BUILD="$BUILD" BUILD_ID="$BUILD_ID" WIDE=1 ITERS="$ITERS" \
   GAMES_PER_ITER="$GAMES_PER_ITER" GPU_HOURS="$GPU_HOURS" CHAIN="$CHAIN" PACE=1 LEAGUE=1 THINK=1 GATE2=1 \
   GATE2_RULE=time_first EXTRA="$flags" NO_PULL=1 PILOT_PULLED=1 bash "$PILOT" || rc=$?
 [ "$rc" = 0 ] || { echo "launch_real_pilot.sh failed ($rc)" >&2; exit "$rc"; }
