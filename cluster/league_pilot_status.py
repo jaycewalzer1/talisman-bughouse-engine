@@ -23,10 +23,13 @@ Per iteration (RUN_ROOT/runs/rl-itN/stages):
              (gate2.done's "rule", else the provisional decision's, which gets the run's rule flags)
 Trend (shown for a rule other than sum, or with --trend; docs/time_strength_runs.md): one row per iteration for the
   judged arm (time_first: free; any other rule: equal; an exploit run: its target arm), starting from it1's incumbent:
-  the candidate's score vs upstream-it13 with its 95% range and pairs, the step from the row before (paired over the
-  pairs both networks played: d, SE; "rose" d > 0; DROP by the gate's own test, d < -0.02 and d + 1.645 SE < 0), the
-  gate's d vs its incumbent and whether it promoted; then start -> last (paired), the steps that rose and the drops.
-  "steady" = last above start and no significant drop.
+  the candidate's score vs upstream-it13 with its 95% range and pairs, the step from its iteration's generator (the
+  start or the last promoted candidate, never a rejected one; paired over the pairs both networks played: d, SE;
+  "rose" d > 0; DROP by the gate's own test, d < -0.02 and d + 1.645 SE < 0), the gate's d vs its incumbent and
+  whether it promoted; then the promoted lineage start -> last generator (paired), the promotions that rose and the
+  drops. "steady" = the last generator above the start, no significant drop along the lineage and, under time_first,
+  no significant equal-arm drop from the start to the last generator; no promotion at all is "not steady". Rejected
+  candidates that dropped are listed apart.
 Exploit runs (docs/custom_engine_spec_v8_exploiters.md 7.2; rl-loop --exploit it13|fairy in launch_settings.txt):
   self-play  segments of kind "exploit": the learner's W-D-L vs the target, k, and for external (Fairy) segments the
              telemetry (wall_s, Fairy nps, wall over charged per side; the learner's outside [0.9, 1.1] is pace_unfair)
@@ -502,8 +505,14 @@ def _arm_row(net: dict | None, arm: str) -> dict:
             "score": a.get("score"), "ci": a.get("score_ci"), "pairs": a.get("pairs")}
 
 
-def trend(iterations: list, arm: str) -> dict:
-    """The judged arm across iterations (module docstring, Trend): rows from it1's incumbent on, then a summary."""
+def trend(iterations: list, arm: str, guard: str | None = None) -> dict:
+    """The judged arm across iterations (module docstring, Trend): rows from it1's incumbent on, then a summary.
+
+    Each candidate's step is measured against its iteration's generator (the start, or the last promoted
+    candidate), never against a rejected candidate; the lineage is the start plus the promoted candidates, and
+    "steady" describes it: the last generator above the start, no significant drop along it, and (with `guard`,
+    time_first's equal arm) no significant drop of the guard arm from the start to the last generator. Drops of
+    rejected candidates are listed apart (rejected_drops) and do not make the run unsteady."""
     rows = []
     if iterations:
         start = _arm_row((iterations[0].get("gate2") or {}).get("incumbent"), arm)
@@ -512,41 +521,65 @@ def trend(iterations: list, arm: str) -> dict:
     for it in iterations:
         g = it.get("gate2") or {}
         row = {"iteration": it["iteration"], "label": f"it{it['iteration']}", **_arm_row(g.get("candidate"), arm)}
+        if guard:
+            row["guard_dir"] = _arm_row(g.get("candidate"), guard)["dir"]
         dec = g.get("decision") or {}
         vs = (dec.get("arms") or {}).get(arm) or {}
         row["vs_incumbent"] = {"d": vs.get("d"), "se": vs.get("se"), "pairs": vs.get("pairs")} if vs else None
         row["promoted"] = dec.get("promoted") if dec else None
         row["final"] = dec.get("final") if dec else None
         rows.append(row)
-    prev = None
+    if guard and rows and rows[0]["label"] == "start":
+        rows[0]["guard_dir"] = _arm_row((iterations[0].get("gate2") or {}).get("incumbent"), guard)["dir"]
+    gen = rows[0] if rows and rows[0]["label"] == "start" and rows[0]["merged"] else None
+    lineage = [gen] if gen else []
     rose = steps = 0
-    drops = []
+    drops, rejected_drops = [], []
     for row in rows:
         row["step"] = None
-        if row["merged"] and prev is not None:
-            step = paired(read_pairs(row["dir"], arm), read_pairs(prev["dir"], arm))
-            if step is None and row["score"] is not None and prev["score"] is not None:
-                step = {"pairs": 0, "d": round(row["score"] - prev["score"], 6), "se": None, "drop": False,
+        if row["label"] == "start":
+            continue
+        if row["merged"] and gen is not None:
+            step = paired(read_pairs(row["dir"], arm), read_pairs(gen["dir"], arm))
+            if step is None and row["score"] is not None and gen["score"] is not None:
+                step = {"pairs": 0, "d": round(row["score"] - gen["score"], 6), "se": None, "drop": False,
                         "unpaired": True}
             if step is not None:
-                step["from"] = prev["label"]
+                step["from"] = gen["label"]
                 row["step"] = step
-                steps += 1
-                rose += step["d"] > 0
-                if step["drop"]:
-                    drops.append(row["label"])
-        if row["merged"]:
-            prev = row
-    merged = [r for r in rows if r["merged"]]
+                if row["promoted"]:
+                    steps += 1
+                    rose += step["d"] > 0
+                    if step["drop"]:
+                        drops.append(row["label"])
+                elif step["drop"]:
+                    rejected_drops.append(row["label"])
+        if row["merged"] and row["promoted"]:
+            gen = row
+            lineage.append(row)
     overall = None
-    if len(merged) >= 2:
-        overall = paired(read_pairs(merged[-1]["dir"], arm), read_pairs(merged[0]["dir"], arm))
+    if len(lineage) >= 2:
+        overall = paired(read_pairs(lineage[-1]["dir"], arm), read_pairs(lineage[0]["dir"], arm))
         if overall is not None:
-            overall.update({"from": merged[0]["label"], "to": merged[-1]["label"]})
+            overall.update({"from": lineage[0]["label"], "to": lineage[-1]["label"]})
+    guard_overall = None
+    if guard and len(lineage) >= 2:
+        guard_overall = paired(read_pairs(lineage[-1].get("guard_dir"), guard),
+                               read_pairs(lineage[0].get("guard_dir"), guard))
+        if guard_overall is not None:
+            guard_overall.update({"arm": guard, "from": lineage[0]["label"], "to": lineage[-1]["label"]})
     for r in rows:
         r.pop("dir", None)
-    return {"arm": arm, "rows": rows, "steps": steps, "rose": rose, "drops": drops, "overall": overall,
-            "steady": None if overall is None else (overall["d"] > 0 and not drops)}
+        r.pop("guard_dir", None)
+    if gen is None or (overall is None and not any(r.get("promoted") is not None for r in rows)):
+        steady = None
+    elif overall is None:
+        steady = False  # decided, but the generator never moved past the start
+    else:
+        steady = overall["d"] > 0 and not drops and not (guard_overall or {}).get("drop")
+    return {"arm": arm, "rows": rows, "lineage": [r["label"] for r in lineage], "steps": steps, "rose": rose,
+            "drops": drops, "rejected_drops": rejected_drops, "overall": overall, "guard": guard_overall,
+            "steady": steady}
 
 
 def fmt_trend(t: dict, rule: str, indent: str = "  ") -> list[str]:
@@ -573,12 +606,23 @@ def fmt_trend(t: dict, rule: str, indent: str = "  ") -> list[str]:
         out.append(f"{indent}  {r['label']:<6} {str(r.get('net') or '-'):<16} {score:>6} {rng:<16} {pairs:>5}  "
                    f"{step:<22} {up:<5} {vtxt:<20} {prom}")
     o = t.get("overall")
+    lineage = " -> ".join(t.get("lineage") or []) or "-"
+    rejected = t.get("rejected_drops") or []
     if o is None:
-        out.append(f"{indent}  overall: fewer than two merged rows")
+        if t.get("steady") is False:
+            out.append(f"{indent}  overall: no candidate promoted, the generator is still {lineage} -> not steady")
+        else:
+            out.append(f"{indent}  overall: fewer than two merged rows")
     else:
-        out.append(f"{indent}  overall: {o['from']} -> {o['to']} d {o['d']:+.3f} SE {f3(o['se'])} over {o['pairs']} "
-                   f"pairs; rose in {t['rose']} of {t['steps']} steps; significant drops: "
-                   f"{', '.join(t['drops']) or 'none'} -> {'steady' if t['steady'] else 'not steady'}")
+        g = t.get("guard")
+        gtxt = "" if not g else (f"; {g['arm']} arm {g['from']} -> {g['to']} d {g['d']:+.3f} SE {f3(g['se'])}"
+                                 + (" DROP" if g["drop"] else " no drop"))
+        out.append(f"{indent}  overall (promoted lineage {lineage}): d {o['d']:+.3f} SE {f3(o['se'])} over "
+                   f"{o['pairs']} pairs; rose in {t['rose']} of {t['steps']} promotions; significant drops: "
+                   f"{', '.join(t['drops']) or 'none'}{gtxt} -> {'steady' if t['steady'] else 'not steady'}")
+    if rejected:
+        out.append(f"{indent}  rejected candidates that dropped vs their generator (not in the lineage): "
+                   f"{', '.join(rejected)}")
     return out
 
 
@@ -666,7 +710,8 @@ def status(root: str, decide: bool = True, show_trend: bool = False) -> dict:
     if exploit:
         out["exploit_target"] = exploit
     if show_trend or out["gate_rule"] != "sum":  # off sum (or asked): the judged arm's trend (default output as before)
-        out["trend"] = trend(out["iterations"], judged_arm(out["gate_rule"], exploit))
+        out["trend"] = trend(out["iterations"], judged_arm(out["gate_rule"], exploit),
+                             guard="equal" if out["gate_rule"] == "time_first" and not exploit else None)
     return out
 
 

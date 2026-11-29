@@ -108,21 +108,58 @@ def test_the_trend_of_a_time_first_run_reads_the_free_arm(tmp_path):
     assert t["rows"][0]["step"] is None
     assert [r["step"]["d"] for r in t["rows"][1:]] == pytest.approx([0.025, 0.025, -0.04])
     assert [r["step"]["from"] for r in t["rows"][1:]] == ["start", "it1", "it2"]
-    assert t["rows"][3]["step"]["drop"] is True and t["drops"] == ["it3"]
-    assert t["rose"] == 2 and t["steps"] == 3
-    assert t["overall"]["d"] == pytest.approx(0.01) and t["overall"]["from"] == "start" and t["steady"] is False
+    # it3 was rejected: its drop is listed apart and the promoted lineage start -> it1 -> it2 is steady
+    assert t["rows"][3]["step"]["drop"] is True and t["drops"] == [] and t["rejected_drops"] == ["it3"]
+    assert t["rose"] == 2 and t["steps"] == 2 and t["lineage"] == ["start", "it1", "it2"]
+    assert t["overall"]["d"] == pytest.approx(0.05) and t["overall"]["from"] == "start" and t["steady"] is True
+    assert t["guard"]["arm"] == "equal" and t["guard"]["d"] == 0 and t["guard"]["drop"] is False
     assert t["rows"][1]["vs_incumbent"]["d"] == 0.01 and t["rows"][3]["promoted"] is False
     text = run(LEAGUE_STATUS, str(root), "--no-decide").stdout
     assert "  trend: free arm vs upstream-it13 per iteration (rule time_first)" in text
     assert "  gate2 rule time_first: free d - 0 SE 0.025 vs least gain 0.000 -> gain" in text
     (line,) = [x for x in text.splitlines() if x.strip().startswith("it3 ")]
     assert "0.510" in line and "-0.040" in line and "DROP" in line and " no " in line
-    assert "overall: start -> it3 d +0.010" in text and "significant drops: it3 -> not steady" in text
+    assert "overall (promoted lineage start -> it1 -> it2): d +0.050" in text
+    assert "significant drops: none; equal arm start -> it2 d +0.000 SE 0.000 no drop -> steady" in text
+    assert "rejected candidates that dropped vs their generator (not in the lineage): it3" in text
     # pilot_status shows the same table
     p = json.loads(run(PILOT_STATUS, "--json", "--no-decide", str(root)).stdout)
-    assert p["arms"][0]["trend"]["arm"] == "free" and p["arms"][0]["trend"]["drops"] == ["it3"]
+    assert p["arms"][0]["trend"]["arm"] == "free" and p["arms"][0]["trend"]["rejected_drops"] == ["it3"]
     assert "  trend: free arm vs upstream-it13 per iteration (rule time_first)" in \
         run(PILOT_STATUS, "--no-decide", str(root)).stdout
+
+
+def test_the_trend_follows_the_promoted_lineage_not_rejected_candidates(tmp_path):
+    # audit 2026-11-29: it2's candidate scores higher on the free arm but drops on the equal arm and is rejected;
+    # it3 (trained from it1's generator) is measured from it1, and the lineage is start -> it1
+    root = run_folder(tmp_path, "--real-rules --gate2 --gate2-rule time_first", [
+        ({"equal": BASE, "free": up(8)}, True, TIME_RULE),
+        ({"equal": [0.0] * 20 + BASE[20:], "free": up(20)}, False, {**TIME_RULE, "equal_drop": True}),
+        ({"equal": BASE, "free": up(4)}, False, {**TIME_RULE, "free_gain": False}),
+    ])
+    net(root, START[:16], {"equal": BASE, "free": BASE})
+    t = json.loads(run(LEAGUE_STATUS, str(root), "--json", "--no-decide").stdout)["trend"]
+    assert [r["step"]["from"] for r in t["rows"][1:]] == ["start", "it1", "it1"]
+    assert [r["step"]["d"] for r in t["rows"][1:]] == pytest.approx([0.04, 0.06, -0.02])
+    assert t["lineage"] == ["start", "it1"] and t["steps"] == 1 and t["rose"] == 1
+    assert t["overall"]["to"] == "it1" and t["overall"]["d"] == pytest.approx(0.04) and t["steady"] is True
+    # no promotion at all: the generator never moved, whatever the candidates scored
+    root = run_folder(tmp_path / "b", "--real-rules --gate2 --gate2-rule time_first", [
+        ({"equal": BASE, "free": up(8)}, False, {**TIME_RULE, "free_gain": False}),
+        ({"equal": BASE, "free": up(9)}, False, {**TIME_RULE, "free_gain": False}),
+    ])
+    net(root, START[:16], {"equal": BASE, "free": BASE})
+    t = json.loads(run(LEAGUE_STATUS, str(root), "--json", "--no-decide").stdout)["trend"]
+    assert t["lineage"] == ["start"] and t["overall"] is None and t["steady"] is False
+    assert "no candidate promoted, the generator is still start -> not steady" in \
+        run(LEAGUE_STATUS, str(root), "--no-decide").stdout
+    # a promoted lineage whose equal arm dropped significantly is not steady under time_first
+    root = run_folder(tmp_path / "c", "--real-rules --gate2 --gate2-rule time_first", [
+        ({"equal": [0.0] * 20 + BASE[20:], "free": up(8)}, True, TIME_RULE),
+    ])
+    net(root, START[:16], {"equal": BASE, "free": BASE})
+    t = json.loads(run(LEAGUE_STATUS, str(root), "--json", "--no-decide").stdout)["trend"]
+    assert t["overall"]["d"] > 0 and t["guard"]["drop"] is True and t["steady"] is False
 
 
 def test_a_steady_equal_first_run(tmp_path):
@@ -161,7 +198,9 @@ def test_sum_runs_show_no_trend_unless_asked(tmp_path):
     assert "trend:" not in run(LEAGUE_STATUS, str(root), "--no-decide").stdout
     assert "trend" not in json.loads(run(PILOT_STATUS, "--json", "--no-decide", str(root)).stdout)["arms"][0]
     s = json.loads(run(LEAGUE_STATUS, str(root), "--json", "--no-decide", "--trend").stdout)
-    assert s["trend"]["arm"] == "equal" and s["trend"]["steady"] is True
+    # no gate2 decision yet: the candidate's step is shown, the lineage has not moved, steady is not known
+    assert s["trend"]["arm"] == "equal" and s["trend"]["steady"] is None
+    assert s["trend"]["rows"][1]["step"]["d"] == pytest.approx(0.02) and s["trend"]["lineage"] == ["start"]
     assert "trend: equal arm" in run(PILOT_STATUS, "--no-decide", "--trend", str(root)).stdout
 
 
