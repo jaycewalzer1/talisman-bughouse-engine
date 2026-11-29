@@ -236,7 +236,7 @@ def fake_sacct(tmp, rows):
     return d
 
 
-def run_watchdog(tmp, rows, cap):
+def run_watchdog(tmp, rows, cap, running=(), **extra):
     q = tmp / "q"
     q.mkdir(exist_ok=True)
     env = {**os.environ, "FAKE_SLURM_Q": str(q), "USER": os.environ.get("USER", "me"),
@@ -247,8 +247,12 @@ def run_watchdog(tmp, rows, cap):
     for name in ("g2_league1_0123abcd_equal_p1", "g2_other_0123abcd_equal_p1", "full_other"):
         ids[name] = subprocess.run(["sbatch", "--parsable", "-J", name, str(dummy)], env=env, capture_output=True,
                                    text=True, check=True).stdout.strip()
+    for name in running:
+        ids[name] = subprocess.run(["sbatch", "--parsable", "-J", name, str(dummy)], env=env, capture_output=True,
+                                   text=True, check=True).stdout.strip()
+        (q / f"{ids[name]}.state").write_text("RUNNING\n")
     wd = {**env, "RUN": "league1", "RUNS_DIR": str(tmp / "full"), "GPU_HOURS": str(cap), "MONITOR": "0",
-          "POLL_S": "0"}
+          "POLL_S": "0", **extra}
     r = subprocess.run(["bash", WATCHDOG], env=wd, capture_output=True, text=True, cwd=REPO, timeout=60)
     states = {name: (q / f"{n}.state").read_text().strip() for name, n in ids.items()}
     return r, (tmp / "full" / "league1" / "watchdog.log").read_text(), states
@@ -266,6 +270,24 @@ def test_gate2_jobs_count_toward_the_cap(tmp_path):
     assert (tmp_path / "full" / "league1" / "STOP_WORKERS").exists()
     assert states == {"g2_league1_0123abcd_equal_p1": "CANCELLED", "g2_other_0123abcd_equal_p1": "PENDING",
                       "full_other": "PENDING"}
+
+
+def test_at_the_cap_running_jobs_keep_running_unless_cap_cancel_running(tmp_path):
+    """audit 2026-11-29: the cap cancels pending jobs only, so running workers, the main job and gate2 arms spend past
+    it; CAP_CANCEL_RUNNING=1 (the strength1/time1 launchers) cancels them too. Other runs' jobs are never touched."""
+    # (no sp_ worker here: the fake sbatch runs sp_ jobs at once; workers are cancelled by name with the chain)
+    running = ("full_league1", "g2_league1_0123abcd_free_p2", "g2_other_0123abcd_free_p2")
+    r, log, states = run_watchdog(tmp_path, ROWS, 10, running=running, LIFE_S="0")  # one pass, then the handover
+    assert r.returncode == 0, r.stderr
+    assert all(states[n] == "RUNNING" for n in running) and "CAP_CANCEL_RUNNING" not in log
+    (tmp_path / "b").mkdir()
+    r, log, states = run_watchdog(tmp_path / "b", ROWS, 10, running=running, CAP_CANCEL_RUNNING="1")
+    assert r.returncode == 0, r.stderr
+    assert "STOP at the cap" in log and "CAP_CANCEL_RUNNING=1: running jobs too" in log
+    assert (tmp_path / "b" / "full" / "league1" / "STOP_WORKERS").exists()
+    assert {n: states[n] for n in running} == {"full_league1": "CANCELLED", "g2_league1_0123abcd_free_p2": "CANCELLED",
+                                               "g2_other_0123abcd_free_p2": "RUNNING"}
+    assert states["full_other"] == "PENDING" and states["g2_other_0123abcd_equal_p1"] == "PENDING"
 
 
 def test_without_pilot_jobs_the_cap_is_counted_as_before(tmp_path):

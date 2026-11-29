@@ -11,7 +11,11 @@
 #            "rule"; not an --exploit gate) and whose candidate
 #            has an equal arm is read at that arm's score instead (equal pace against the gate2 pool, the run's
 #            rules) and counts even without a vs_it13 value; any other run (no gate2, or gate2 under the default sum
-#            rule, or an exploiter) reads vs_it13 as before
+#            rule, or an exploiter) reads vs_it13 as before.
+#            EQUAL_FLOOR=relative[:M] (default unset: the absolute 0.40): the equal-arm floor is min(0.40, the run's
+#            start - M), the start being rl-it1's gate2 incumbent equal score (M default 0.10), so a run whose
+#            incumbent itself scores under 0.40 against upstream it13 is not cancelled for scoring like it; 0.40
+#            while rl-it1 has no incumbent equal score. vs_it13 readings keep 0.40.
 #   pilot    the league pilot's engine build lb_<RUN> or think check tg_<RUN> FAILED, ran out of memory or timed out
 #            (the chain waits on them and would stay pending forever)                    -> cancel the chain
 #   shared   a job listed by id in RUN_ROOT/pilot_jobs.tsv (build, think_check rows; e.g. an exploit run's chain waits
@@ -21,6 +25,8 @@
 #   cap      with GPU_HOURS set, the GPU-hours of full_<RUN>, sp_<RUN>, mon_<RUN>_* and am_<RUN>_* jobs since the run
 #            began reach it -> stop: STOP_WORKERS (no new workers, monitor or anchor jobs), rl-loop.stop (the main job
 #            exits before its next stage), pending jobs cancelled; running jobs finish their segment or stage.
+#            CAP_CANCEL_RUNNING=1 (default 0): at the cap, running jobs are cancelled too (chain, workers, gate2
+#            arms, think check, build, monitor and anchor jobs), so the spend stops at the cap plus one poll.
 #            The league pilot's jobs count too (cluster/launch_league_pilot.sh, spec v7 7.3): gate2 arms g2_<RUN>_*
 #            (cluster/gate2_match.sh, which also stops submitting on STOP_WORKERS), the think check tg_<RUN> and the
 #            engine build lb_<RUN>; their pending jobs are cancelled at the cap, and all of them (running too) at a
@@ -58,6 +64,8 @@ MONITOR="${MONITOR:-1}"
 # not start spending ~21 GPU-hours per anchored iteration on the run's account without someone asking for it.
 ANCHORS="${ANCHORS:-}"
 MONITOR_TRIES="${MONITOR_TRIES:-2}"
+EQUAL_FLOOR="${EQUAL_FLOOR:-}"; CAP_CANCEL_RUNNING="${CAP_CANCEL_RUNNING:-0}"
+case "$EQUAL_FLOOR" in ''|relative|relative:[0-9]*) ;; *) echo "EQUAL_FLOOR is unset, relative or relative:M" >&2; exit 1 ;; esac
 DRY_RUN="${DRY_RUN:-0}"
 PY=.venv/bin/python
 ROOT="$RUNS_DIR/$RUN"
@@ -95,6 +103,13 @@ stop_run() {
   pend=$( { side_jobs -t PENDING; pilot_jobs -t PENDING; } | tr '\n' ' ')
   # shellcheck disable=SC2086  # word splitting: one id each
   [ -n "$pend" ] && sc $pend
+  if [ "$CAP_CANCEL_RUNNING" = 1 ]; then
+    cancel "CAP_CANCEL_RUNNING=1: running jobs too"
+    local side; side=$(side_jobs | tr '\n' ' ')
+    # shellcheck disable=SC2086  # word splitting: one id each
+    [ -n "$side" ] && { say "CANCEL monitor/anchor jobs: $side"; sc $side; }
+  fi
+  return 0
 }
 
 iters() {  # iteration numbers present, ascending
@@ -214,8 +229,18 @@ if not rows:
 r, e = rows[-1]
 if e is None:
     sys.exit(0 if float(r["vs_it13"]) < 0.40 else 1)
-if e < 0.40:
-    print("%s gate2 equal arm under 0.40 vs the gate2 pool: %.3f (100 ms vs_it13 %s)" % (r["iteration"], e, r.get("vs_it13") or "n/a"))
+floor, how = 0.40, "0.40"
+mode = os.environ.get("EQUAL_FLOOR", "")
+if mode.startswith("relative"):
+    margin = float(mode.partition(":")[2] or 0.10)
+    try:
+        start = float(json.load(open(os.path.join(sys.argv[2], "rl-it1", "stages", "gate2.done")))["incumbent"]["equal"]["score"])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        start = None
+    if start is not None and start - margin < floor:
+        floor, how = start - margin, "%.3f (start %.3f - %.2f)" % (start - margin, start, margin)
+if e < floor:
+    print("%s gate2 equal arm under %s vs the gate2 pool: %.3f (100 ms vs_it13 %s)" % (r["iteration"], how, e, r.get("vs_it13") or "n/a"))
     sys.exit(0)
 sys.exit(1)' "$tsv" "$ROOT/runs"); then
       cancel "${gate:-last iteration under 0.40 vs it13: $(tail -1 "$tsv")}"; break
@@ -224,7 +249,7 @@ sys.exit(1)' "$tsv" "$ROOT/runs"); then
   if [ $((SECONDS - start)) -ge "$LIFE_S" ]; then
     say "handing over to a fresh watchdog"
     RUN=$RUN RUNS_DIR=$RUNS_DIR SINCE=$SINCE CAP_SINCE=$CAP_SINCE GPU_HOURS=$GPU_HOURS MONITOR=$MONITOR ANCHORS="$ANCHORS" \
-      sb cluster/full_run_watchdog.sh >/dev/null
+      EQUAL_FLOOR="$EQUAL_FLOOR" CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" sb cluster/full_run_watchdog.sh >/dev/null
     exit 0
   fi
   sleep "$POLL_S"

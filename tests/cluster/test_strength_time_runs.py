@@ -34,7 +34,7 @@ class Runs(Pilot):
         self.loop(LOOP_OPTIONS)
         self.S = STRENGTH_FLAGS.format(FIXED=tmp / "wide.onnx")
         self.T = TIME_FLAGS.format(FIXED=tmp / "wide.onnx")
-        for key in ("KL_ANCHOR", "KL_ANCHOR_MODEL", "LEAGUE_SHARES", "THINK_TIMING", "BUILD_ID", "BUILD_FROM",
+        for key in ("KL_ANCHOR", "KL_ANCHOR_MODEL", "EQUAL_FLOOR", "CAP_CANCEL_RUNNING", "GATE2_PROMOTE_Z", "LEAGUE_SHARES", "THINK_TIMING", "BUILD_ID", "BUILD_FROM",
                     "DRY_BUILD_LINE", "STRENGTH_PILOT", "TIME_PILOT"):
             self.env.pop(key, None)
 
@@ -44,7 +44,7 @@ class Runs(Pilot):
 
     def fake_launch(self):
         return script(self.tmp / "launch_full_run.sh", f"""
-env | grep -E '^(RUN|WAVE2_EXTRA|ITERS|GAMES_PER_ITER|GPU_HOURS|CHAIN|WIDE)=' | sort > {self.calls}/launch_env_$RUN
+env | grep -E '^(RUN|WAVE2_EXTRA|ITERS|GAMES_PER_ITER|GPU_HOURS|CHAIN|WIDE|EQUAL_FLOOR|CAP_CANCEL_RUNNING)=' | sort > {self.calls}/launch_env_$RUN
 mkdir -p "$FULL_RUNS/$RUN" && echo "config custom  engine x" > "$FULL_RUNS/$RUN/launch_settings.txt"
 for _ in $(seq "$CHAIN"); do sbatch --parsable -J "full_$RUN" --dependency=singleton {self.tmp}/iterate.sbatch; done
 """)
@@ -134,6 +134,8 @@ def test_two_runs_one_checkout_one_build(runs):
     assert f"shared build {b}: PENDING, waiting on it" in r2.stdout
     env = dict(l.split("=", 1) for l in (runs.calls / "launch_env_time1").read_text().splitlines())
     assert env["WAVE2_EXTRA"] == runs.T and env["GPU_HOURS"] == "130" and env["ITERS"] == "3"
+    # the watchdog's settings for these runs reach launch_full_run.sh (and so the watchdog's environment)
+    assert env["EQUAL_FLOOR"] == "relative" and env["CAP_CANCEL_RUNNING"] == "1"
     assert head() == before
 
 
@@ -152,6 +154,10 @@ def test_two_runs_one_checkout_one_build(runs):
     (STRENGTH, {"KL_ANCHOR_MODEL": "x.pt"}, "KL_ANCHOR_MODEL needs KL_ANCHOR"),
     (STRENGTH, {"KL_ANCHOR": "abc"}, "KL_ANCHOR is a weight"),
     (TIME, {"THINK_TIMING": 2}, "THINK_TIMING is 0 or 1"),
+    (TIME, {"GATE2_PROMOTE_Z": "x"}, "GATE2_PROMOTE_Z is a number"),
+    (STRENGTH, {"EQUAL_FLOOR": "0.3"}, "EQUAL_FLOOR is relative"),
+    (STRENGTH, {"CAP_CANCEL_RUNNING": 2}, "CAP_CANCEL_RUNNING is 0 or 1"),
+    (STRENGTH, {"EXTRA": "--gate2-promote-z 1"}, "EXTRA sets --gate2-promote-z"),
     (TIME, {"BUILD": 1, "BUILD_ID": "4242"}, "leave BUILD=0"),
     (TIME, {"BUILD_ID": "4242", "BUILD_FROM": "strength1"}, "not both"),
     (TIME, {"BUILD_FROM": "strength1"}, "no build id from strength1"),
@@ -216,3 +222,18 @@ def test_the_pin_is_fetched_into_the_fork_clone_before_its_ancestry_check(runs, 
     (runs.tmp / "ref").write_text("0" * 40 + "\n")
     r = runs.run(which, BUILD=1, PILOT_W2=clone, PILOT_PULLED=1, **{pilot_var: stub})
     assert r.returncode == 1 and "is not in" in r.stderr and "does not contain" not in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("which, run", [(STRENGTH, "strength1"), (TIME, "time1")])
+def test_gate2_promote_z_and_watchdog_settings(runs, which, run):
+    """audit 2026-11-29: GATE2_PROMOTE_Z passes --gate2-promote-z (default 0: promote on d >= 0, said so)."""
+    r = runs.run(which, DRY_RUN=1, BUILD=1)
+    assert r.returncode == 0, r.stderr
+    assert "--gate2-promote-z" not in chain_lines(r.stderr, run)[0]
+    assert "watchdog: cap cancels running jobs on, equal floor relative; gate2 promote z 0 (d >= 0 promotes" in r.stdout
+    r = runs.run(which, DRY_RUN=1, BUILD=1, GATE2_PROMOTE_Z="1.645", CAP_CANCEL_RUNNING=0, EQUAL_FLOOR="abs",
+                 RUN=run + "z")
+    assert r.returncode == 0, r.stderr
+    assert " --gate2-promote-z 1.645 WORKERS=3" in chain_lines(r.stderr, run + "z")[0] or \
+        "--gate2-promote-z 1.645" in chain_lines(r.stderr, run + "z")[0]
+    assert "cap cancels running jobs off (pending only), equal floor 0.40 absolute; gate2 promote z 1.645" in r.stdout

@@ -17,7 +17,7 @@ WATCHDOG = os.path.join(REPO, "cluster", "full_run_watchdog.sh")
 HEADER = "iteration\tgames\tpositions\tflag_games\trepeat_records\tarrival_labels\tvs_generator\tvs_it13\telo_vs_it13\tpromoted"
 
 
-def run(tmp, rows, gate2=None, rule="equal_first"):
+def run(tmp, rows, gate2=None, rule="equal_first", **extra):
     """rows: (iteration, vs_it13) for results.tsv ("" = no value); gate2: {iteration: equal arm score (a gate2.done
     under `rule`), or a raw gate2.done dict}. Returns (watchdog.log, state of full_<RUN>)."""
     q = tmp / "q"
@@ -39,7 +39,7 @@ def run(tmp, rows, gate2=None, rule="equal_first"):
                                                             "free": {"score": 0.6}}, "promoted": False,
                                               "settings": {"rule": rule}}
         (st / "gate2.done").write_text(json.dumps(done))
-    wd = {**env, "RUN": "g1", "RUNS_DIR": str(tmp / "full"), "MONITOR": "0", "POLL_S": "0", "LIFE_S": "0"}
+    wd = {**env, "RUN": "g1", "RUNS_DIR": str(tmp / "full"), "MONITOR": "0", "POLL_S": "0", "LIFE_S": "0", **extra}
     r = subprocess.run(["bash", WATCHDOG], env=wd, capture_output=True, text=True, cwd=REPO, timeout=60)
     assert r.returncode == 0, r.stderr
     return (root / "watchdog.log").read_text(), (q / f"{job}.state").read_text().strip()
@@ -112,3 +112,38 @@ def test_a_time_first_gate_is_read_at_its_equal_arm_too(tmp_path):
     # 0.40 floor reads the equal arm as under equal_first.
     log, state = run(tmp_path, [("rl-it1", "0.55")], gate2={"rl-it1": 0.35}, rule="time_first")
     assert state == "CANCELLED" and "rl-it1 gate2 equal arm under 0.40 vs the gate2 pool: 0.350" in log
+
+
+def gate2_done(equal, incumbent=None, rule="equal_first"):
+    done = {"candidate": {"sha16": "0123456789abcdef", "equal": {"score": equal}, "free": {"score": 0.6}},
+            "promoted": False, "settings": {"rule": rule}}
+    if incumbent is not None:
+        done["incumbent"] = {"sha16": "fedcba9876543210", "equal": {"score": incumbent}}
+    return done
+
+
+def test_equal_floor_relative_is_measured_from_the_run_start(tmp_path):
+    """audit 2026-11-29: under real rules our widened it13 may itself score near 0.30 against stock it13, so the
+    absolute 0.40 floor would cancel a run at it1 even when it improves. EQUAL_FLOOR=relative: min(0.40, start -
+    0.10), the start being rl-it1's incumbent equal score."""
+    rows = [("rl-it1", ""), ("rl-it2", "")]
+    # default: 0.33 under 0.40 cancels, as before
+    log, state = run(tmp_path, rows, gate2={"rl-it1": gate2_done(0.33, 0.30), "rl-it2": gate2_done(0.33)})
+    assert state == "CANCELLED" and "rl-it2 gate2 equal arm under 0.40 vs the gate2 pool: 0.330" in log
+    # relative: start 0.30 -> floor 0.20; 0.33 passes, 0.18 cancels
+    log, state = run(tmp_path / "b", rows, gate2={"rl-it1": gate2_done(0.33, 0.30), "rl-it2": gate2_done(0.33)},
+                     EQUAL_FLOOR="relative")
+    assert state == "PENDING" and "CANCEL" not in log
+    log, state = run(tmp_path / "c", rows, gate2={"rl-it1": gate2_done(0.33, 0.30), "rl-it2": gate2_done(0.18)},
+                     EQUAL_FLOOR="relative")
+    assert state == "CANCELLED"
+    assert "rl-it2 gate2 equal arm under 0.200 (start 0.300 - 0.10) vs the gate2 pool: 0.180" in log
+    # relative:M; a start above 0.50 keeps the 0.40 floor; no incumbent score keeps 0.40
+    log, state = run(tmp_path / "d", rows, gate2={"rl-it1": gate2_done(0.33, 0.30), "rl-it2": gate2_done(0.27)},
+                     EQUAL_FLOOR="relative:0.02")
+    assert state == "CANCELLED" and "under 0.280 (start 0.300 - 0.02)" in log
+    log, state = run(tmp_path / "e", rows, gate2={"rl-it1": gate2_done(0.45, 0.55), "rl-it2": gate2_done(0.39)},
+                     EQUAL_FLOOR="relative")
+    assert state == "CANCELLED" and "under 0.40 vs the gate2 pool: 0.390" in log
+    log, state = run(tmp_path / "f", rows, gate2={"rl-it1": gate2_done(0.39)}, EQUAL_FLOOR="relative")
+    assert state == "CANCELLED" and "under 0.40 vs the gate2 pool: 0.390" in log

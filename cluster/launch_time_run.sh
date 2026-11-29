@@ -22,6 +22,7 @@
 #     generator have no such output and play as before. The 100 ms tournament match cannot (no such option there).
 #   --gate2 --gate2-rule time_first --gate2-game-rules real: the free arm (our time policy, k160 + think head vs
 #     upstream-it13 k110) is the judged score; the equal arm must be complete and not drop
+#   CAP_CANCEL_RUNNING, EQUAL_FLOOR, GATE2_PROMOTE_Z: as cluster/launch_strength_run.sh (defaults 1, relative, 0)
 # Strength-plan items are all off here (they change the trunk or the search, which this run must not).
 # One checkout, two runs (time1 and strength1 at the same time): the first launch pulls and BUILD=1 builds (refused
 # while any job of yours is queued: the pull and the checkout move would change the code under it; ALLOW_BUSY=1
@@ -38,6 +39,7 @@ ITERS="${ITERS:-3}"; GAMES_PER_ITER="${GAMES_PER_ITER:-10000}"; GPU_HOURS="${GPU
 LEAGUE_SHARES="${LEAGUE_SHARES:-0.5,0,0.5}"
 THINK_TIMING="${THINK_TIMING:-1}"
 EXTRA="${EXTRA:-}"
+CAP_CANCEL_RUNNING="${CAP_CANCEL_RUNNING:-1}"; EQUAL_FLOOR="${EQUAL_FLOOR:-relative}"; GATE2_PROMOTE_Z="${GATE2_PROMOTE_Z:-0}"
 PILOT="${TIME_PILOT:-cluster/launch_real_pilot.sh}"
 REF="${PILOT_REF:-cluster/wave2_engine.ref}"
 W2="${PILOT_W2:-third_party/wave2-hivemind}"
@@ -45,10 +47,12 @@ RUNS_DIR="${FULL_RUNS:-runs/full}"
 # heads + trainer modes, gate rule time_first, the engine reading "wait", rl-loop --engine-wait-head
 TIME_NEED="474a4ea:--train-heads/--wait-head 4c82a8b:gate2-time_first 1c0cfde:engine-wait-output 5edc683:--engine-wait-head"
 
-for v in DRY_RUN BUILD THINK_TIMING; do case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac; done
+for v in DRY_RUN BUILD CAP_CANCEL_RUNNING THINK_TIMING; do case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac; done
 for v in ITERS GAMES_PER_ITER GPU_HOURS CHAIN; do
   case "${!v}" in ''|*[!0-9]*) echo "$v must be a whole number" >&2; exit 1 ;; esac
 done
+case "$EQUAL_FLOOR" in abs) EQUAL_FLOOR="" ;; relative|relative:[0-9]*) ;; *) echo "EQUAL_FLOOR is relative[:M] or abs" >&2; exit 1 ;; esac
+case "$GATE2_PROMOTE_Z" in 0) ;; *[!0-9.]*|.|'') echo "GATE2_PROMOTE_Z is a number >= 0" >&2; exit 1 ;; esac
 [ "$GPU_HOURS" -le 150 ] || { echo "refused: GPU_HOURS $GPU_HOURS > 150 (strength1 + time1 must stay under 300)" >&2; exit 1; }
 # What this run fixes may not come back through EXTRA (the pilot refuses the rule switches itself).
 for a in $EXTRA; do
@@ -56,7 +60,7 @@ for a in $EXTRA; do
   case "$w" in --) continue ;; --*) ;; *) continue ;; esac
   for f in --train-heads --wait-head --wait-weight --engine-wait-head --think-labels --think-policy --think-weight \
            --think-timing --league-shares --league-past --league-fixed-k --league-fixed-model --kl-anchor-weight \
-           --kl-anchor-model --search-balance --league --pace --surprise-weight --surprise-prior --opp-reply-head \
+           --kl-anchor-model --search-balance --league --pace --gate2-promote-z --surprise-weight --surprise-prior --opp-reply-head \
            --opp-reply-weight --search-q-blend --human-data; do
     if [[ "$f" == "$w"* ]]; then  # the flag itself or an abbreviation argparse would resolve to it
       echo "refused: EXTRA sets $w ($f); time1 fixes it (LEAGUE_SHARES, THINK_TIMING; the trunk stays frozen)" >&2
@@ -117,6 +121,7 @@ FIXED="${WIDE_ONNX:-$W2/engine/models/twin-s-clock-wide.onnx}"
 case "$FIXED" in /*) ;; *) FIXED="$PWD/$FIXED" ;; esac
 flags="--league-shares $LEAGUE_SHARES --league-fixed-model $FIXED --train-heads time --wait-head --engine-wait-head true"
 [ "$THINK_TIMING" = 1 ] && flags="$flags --think-timing"
+[ "$GATE2_PROMOTE_Z" != 0 ] && flags="$flags --gate2-promote-z $GATE2_PROMOTE_Z"
 [ -n "$EXTRA" ] && flags="$flags $EXTRA"
 echo "time1 run $RUNS_DIR/$RUN: $ITERS iterations of $GAMES_PER_ITER games, WIDE=1, league shares $LEAGUE_SHARES" \
      "(self,past,fixed it13), --train-heads time --wait-head (engine UseWaitHead on), think labels + policy" \
@@ -127,9 +132,13 @@ echo "cost: about 35 GPU-hours an iteration at league1's measured rate (62.8 GPU
      "think labels), plus the incumbent's arms (~11) once: ~115 for 3 iterations; real-rules self-play speed under" \
      "pace is not measured on PACE yet, so the watchdog stops the run at $GPU_HOURS"
 
+cr="on"; [ "$CAP_CANCEL_RUNNING" = 1 ] || cr="off (pending only)"
+echo "watchdog: cap cancels running jobs $cr," \
+     "equal floor ${EQUAL_FLOOR:-0.40 absolute}; gate2 promote z $GATE2_PROMOTE_Z" \
+     "$([ "$GATE2_PROMOTE_Z" = 0 ] && echo "(d >= 0 promotes: a promotion is not evidence of a gain)")"
 rc=0
-env -u THINK_TIMING -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE \
-  RUN="$RUN" DRY_RUN="$DRY_RUN" BUILD="$BUILD" BUILD_ID="$BUILD_ID" WIDE=1 ITERS="$ITERS" \
+env -u GATE2_PROMOTE_Z -u THINK_TIMING -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE \
+  CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" EQUAL_FLOOR="$EQUAL_FLOOR" RUN="$RUN" DRY_RUN="$DRY_RUN" BUILD="$BUILD" BUILD_ID="$BUILD_ID" WIDE=1 ITERS="$ITERS" \
   GAMES_PER_ITER="$GAMES_PER_ITER" GPU_HOURS="$GPU_HOURS" CHAIN="$CHAIN" PACE=1 LEAGUE=1 THINK=1 GATE2=1 \
   GATE2_RULE=time_first EXTRA="$flags" NO_PULL=1 PILOT_PULLED=1 bash "$PILOT" || rc=$?
 [ "$rc" = 0 ] || { echo "launch_real_pilot.sh failed ($rc)" >&2; exit "$rc"; }

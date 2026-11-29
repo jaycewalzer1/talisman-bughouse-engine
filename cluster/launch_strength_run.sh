@@ -7,6 +7,13 @@
 # (docs/real_rules.md). A thin wrapper of cluster/launch_real_pilot.sh with:
 #   RUN strength1, WIDE=1 (it13 widened), ITERS=3, GAMES_PER_ITER=10000, WORKERS=3, SEGMENT_GAMES=500, CHAIN=2 (2 iterations a job),
 #   GPU_HOURS=130 (the watchdog's cap; strength1 + time1 at their defaults = 260 < 300; more than 150 is refused)
+#   CAP_CANCEL_RUNNING=1 (default here): at the cap the watchdog cancels running jobs too (workers, main job, gate2
+#     arms), so the two runs cannot spend past 260 by more than one 30-minute poll (0 = pending jobs only, as before)
+#   EQUAL_FLOOR=relative (default here): the watchdog's equal-arm floor is min(0.40, start - 0.10), start = it1's
+#     incumbent equal score, not the absolute 0.40 (the real-rules incumbent may score under 0.40 vs stock it13);
+#     EQUAL_FLOOR=abs keeps 0.40
+#   GATE2_PROMOTE_Z=Z (default 0 = rl-loop's default: promote on d >= 0, so a no-effect candidate promotes about
+#     half the time): passes --gate2-promote-z Z (e.g. 1.0 or 1.645: d - Z SE >= 0)
 #   PACE=1 (--pace), LEAGUE=1 (--league) with --league-shares 0.5,0,0.5: half the self-play segments are against the
 #     fixed opponent (--league-fixed-model: it13 widened, WIDE_ONNX, the same file as the incumbent; the lineage's
 #     it0 is narrow it13, which the engine refuses opposite a wide learner) at the default k list 80,110,160,250,400 (cycled, PFSP
@@ -38,6 +45,7 @@ ITERS="${ITERS:-3}"; GAMES_PER_ITER="${GAMES_PER_ITER:-10000}"; GPU_HOURS="${GPU
 LEAGUE_SHARES="${LEAGUE_SHARES:-0.5,0,0.5}"
 KL_ANCHOR="${KL_ANCHOR:-0}"; KL_ANCHOR_MODEL="${KL_ANCHOR_MODEL:-}"
 EXTRA="${EXTRA:-}"
+CAP_CANCEL_RUNNING="${CAP_CANCEL_RUNNING:-1}"; EQUAL_FLOOR="${EQUAL_FLOOR:-relative}"; GATE2_PROMOTE_Z="${GATE2_PROMOTE_Z:-0}"
 PILOT="${STRENGTH_PILOT:-cluster/launch_real_pilot.sh}"
 REF="${PILOT_REF:-cluster/wave2_engine.ref}"
 W2="${PILOT_W2:-third_party/wave2-hivemind}"
@@ -45,10 +53,12 @@ RUNS_DIR="${FULL_RUNS:-runs/full}"
 # heads + trainer modes, the KL NaN fix
 STRENGTH_NEED="474a4ea:--train-heads 625f97f:KL-anchor-NaN-fix"
 
-for v in DRY_RUN BUILD; do case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac; done
+for v in DRY_RUN BUILD CAP_CANCEL_RUNNING; do case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac; done
 for v in ITERS GAMES_PER_ITER GPU_HOURS CHAIN; do
   case "${!v}" in ''|*[!0-9]*) echo "$v must be a whole number" >&2; exit 1 ;; esac
 done
+case "$EQUAL_FLOOR" in abs) EQUAL_FLOOR="" ;; relative|relative:[0-9]*) ;; *) echo "EQUAL_FLOOR is relative[:M] or abs" >&2; exit 1 ;; esac
+case "$GATE2_PROMOTE_Z" in 0) ;; *[!0-9.]*|.|'') echo "GATE2_PROMOTE_Z is a number >= 0" >&2; exit 1 ;; esac
 [ "$GPU_HOURS" -le 150 ] || { echo "refused: GPU_HOURS $GPU_HOURS > 150 (strength1 + time1 must stay under 300)" >&2; exit 1; }
 case "$KL_ANCHOR" in 0) ;; *[!0-9.]*|.|'') echo "KL_ANCHOR is a weight >= 0" >&2; exit 1 ;; esac
 [ -n "$KL_ANCHOR_MODEL" ] && [ "$KL_ANCHOR" = 0 ] && { echo "KL_ANCHOR_MODEL needs KL_ANCHOR > 0" >&2; exit 1; }
@@ -58,7 +68,7 @@ for a in $EXTRA; do
   case "$w" in --) continue ;; --*) ;; *) continue ;; esac
   for f in --train-heads --wait-head --wait-weight --engine-wait-head --think-labels --think-policy --think-weight \
            --think-timing --league-shares --league-past --league-fixed-k --league-fixed-model --kl-anchor-weight \
-           --kl-anchor-model --search-balance --league --pace; do
+           --kl-anchor-model --search-balance --league --pace --gate2-promote-z; do
     if [[ "$f" == "$w"* ]]; then  # the flag itself or an abbreviation argparse would resolve to it
       echo "refused: EXTRA sets $w ($f); strength1 fixes it (LEAGUE_SHARES, KL_ANCHOR, KL_ANCHOR_MODEL)" >&2
       exit 1
@@ -119,6 +129,7 @@ case "$FIXED" in /*) ;; *) FIXED="$PWD/$FIXED" ;; esac
 flags="--league-shares $LEAGUE_SHARES --league-fixed-model $FIXED --train-heads strength"
 [ "$KL_ANCHOR" != 0 ] && flags="$flags --kl-anchor-weight $KL_ANCHOR"
 [ -n "$KL_ANCHOR_MODEL" ] && flags="$flags --kl-anchor-model $KL_ANCHOR_MODEL"
+[ "$GATE2_PROMOTE_Z" != 0 ] && flags="$flags --gate2-promote-z $GATE2_PROMOTE_Z"
 [ -n "$EXTRA" ] && flags="$flags $EXTRA"
 echo "strength1 run $RUNS_DIR/$RUN: $ITERS iterations of $GAMES_PER_ITER games, WIDE=1, league shares $LEAGUE_SHARES" \
      "(self,past,fixed it13), --train-heads strength, KL anchor ${KL_ANCHOR}, gate2 equal_first (real rules)," \
@@ -132,9 +143,13 @@ echo "cost: about 35 GPU-hours an iteration at league1's measured rate (62.8 GPU
      "think labels), plus the incumbent's arms (~11) once: ~115 for 3 iterations; real-rules self-play speed under" \
      "pace is not measured on PACE yet, so the watchdog stops the run at $GPU_HOURS"
 
+cr="on"; [ "$CAP_CANCEL_RUNNING" = 1 ] || cr="off (pending only)"
+echo "watchdog: cap cancels running jobs $cr," \
+     "equal floor ${EQUAL_FLOOR:-0.40 absolute}; gate2 promote z $GATE2_PROMOTE_Z" \
+     "$([ "$GATE2_PROMOTE_Z" = 0 ] && echo "(d >= 0 promotes: a promotion is not evidence of a gain)")"
 rc=0
-env -u KL_ANCHOR -u KL_ANCHOR_MODEL -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE \
-  RUN="$RUN" DRY_RUN="$DRY_RUN" BUILD="$BUILD" BUILD_ID="$BUILD_ID" WIDE=1 ITERS="$ITERS" \
+env -u GATE2_PROMOTE_Z -u KL_ANCHOR -u KL_ANCHOR_MODEL -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE \
+  CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" EQUAL_FLOOR="$EQUAL_FLOOR" RUN="$RUN" DRY_RUN="$DRY_RUN" BUILD="$BUILD" BUILD_ID="$BUILD_ID" WIDE=1 ITERS="$ITERS" \
   GAMES_PER_ITER="$GAMES_PER_ITER" GPU_HOURS="$GPU_HOURS" CHAIN="$CHAIN" PACE=1 LEAGUE=1 THINK=0 GATE2=1 \
   GATE2_RULE=equal_first EXTRA="$flags" NO_PULL=1 PILOT_PULLED=1 bash "$PILOT" || rc=$?
 [ "$rc" = 0 ] || { echo "launch_real_pilot.sh failed ($rc)" >&2; exit "$rc"; }
