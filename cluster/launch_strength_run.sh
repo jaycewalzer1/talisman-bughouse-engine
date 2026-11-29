@@ -22,14 +22,19 @@
 #   THINK=0 (no think labels, no think policy), no wait head (--engine-wait-head stays false)
 #   --train-heads strength: trunk, policy, value (and arrivals) train; the policy loss is over non-pass actions only
 #     (the pass-vs-move split is not learned); the wait and think_gain heads, if any, are frozen
+#   PASS_ANCHOR=W (default 1): --pass-anchor-weight W, a binary KL holding each board's P(pass) at the iteration's
+#     generator (the non-pass loss alone lets it drift: the pass is plane 0 of the shared policy conv; audit
+#     2026-11-29 measured +36% board-A P(pass) after 8 smoke steps); 0 = off. MASS_WEIGHT=1 (default):
+#     --non-pass-mass-weight, each policy row weighted by its target's non-pass share; 0 = off
 #   --gate2 --gate2-rule equal_first --gate2-game-rules real: the equal arm (k110 vs upstream-it13, 200 pairs) is the
 #     judged score; the free arm can only block
 #   KL_ANCHOR=W (default 0 = off): --kl-anchor-weight W (KL to it13's policy, non-pass actions); KL_ANCHOR_MODEL=PATH
 #     passes --kl-anchor-model (rl-loop's default, artifacts/distill/twin-s-clock-it13/best.pt, must exist).
-# Strength-plan items OFF here (all built behind flags; the run stays attributable): playout cap (rank 2: only through
-# --search-balance, which rl-loop refuses with --league/--pace), KL anchor (unless KL_ANCHOR), search options (4, 11,
-# 12), q blend (5), surprise weighting (6), opponent-reply head (7), forced playouts (9), human data (10). EXTRA adds
-# rl-loop flags (e.g. --surprise-weight 0.5) for an ablation under another RUN; it may not set what this run fixes.
+# Strength-plan items OFF here (all built behind flags; the run stays attributable): playout cap (rank 2) and forced
+# playouts (9) (rl-loop --selfplay-engine-args '--deep-fraction F ...' / '--forced-playouts-k 2 ...'), KL anchor
+# (unless KL_ANCHOR), search options (4, 11, 12), q blend (5), surprise weighting (6), opponent-reply head (7), human
+# data (10: rl-loop --human-data DIR --human-weight W). EXTRA adds rl-loop flags (e.g. --surprise-weight 0.5) for an
+# ablation under another RUN; it may not set what this run fixes.
 # One checkout, two runs (strength1 and time1 at the same time): the first launch pulls and BUILD=1 builds (refused
 # while any job of yours is queued: the pull and the checkout move would change the code under it; ALLOW_BUSY=1
 # overrides); the second takes BUILD_ID=<that lb_ job> or BUILD_FROM=<that RUN> (reads RUN_ROOT/pilot_jobs.tsv, or
@@ -44,16 +49,17 @@ DRY_RUN="${DRY_RUN:-0}"; BUILD="${BUILD:-0}"
 ITERS="${ITERS:-3}"; GAMES_PER_ITER="${GAMES_PER_ITER:-10000}"; GPU_HOURS="${GPU_HOURS:-130}"; CHAIN="${CHAIN:-2}"
 LEAGUE_SHARES="${LEAGUE_SHARES:-0.5,0,0.5}"
 KL_ANCHOR="${KL_ANCHOR:-0}"; KL_ANCHOR_MODEL="${KL_ANCHOR_MODEL:-}"
+PASS_ANCHOR="${PASS_ANCHOR:-1}"; MASS_WEIGHT="${MASS_WEIGHT:-1}"
 EXTRA="${EXTRA:-}"
 CAP_CANCEL_RUNNING="${CAP_CANCEL_RUNNING:-1}"; EQUAL_FLOOR="${EQUAL_FLOOR:-relative}"; GATE2_PROMOTE_Z="${GATE2_PROMOTE_Z:-0}"
 PILOT="${STRENGTH_PILOT:-cluster/launch_real_pilot.sh}"
 REF="${PILOT_REF:-cluster/wave2_engine.ref}"
 W2="${PILOT_W2:-third_party/wave2-hivemind}"
 RUNS_DIR="${FULL_RUNS:-runs/full}"
-# heads + trainer modes, the KL NaN fix
-STRENGTH_NEED="474a4ea:--train-heads 625f97f:KL-anchor-NaN-fix"
+# heads + trainer modes, the KL NaN fix, the pass anchor and mass weighting
+STRENGTH_NEED="474a4ea:--train-heads 625f97f:KL-anchor-NaN-fix 366ad78:--pass-anchor-weight"
 
-for v in DRY_RUN BUILD CAP_CANCEL_RUNNING; do case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac; done
+for v in DRY_RUN BUILD CAP_CANCEL_RUNNING MASS_WEIGHT; do case "${!v}" in 0|1) ;; *) echo "$v is 0 or 1" >&2; exit 1 ;; esac; done
 for v in ITERS GAMES_PER_ITER GPU_HOURS CHAIN; do
   case "${!v}" in ''|*[!0-9]*) echo "$v must be a whole number" >&2; exit 1 ;; esac
 done
@@ -61,6 +67,7 @@ case "$EQUAL_FLOOR" in abs) EQUAL_FLOOR="" ;; relative|relative:[0-9]*) ;; *) ec
 case "$GATE2_PROMOTE_Z" in 0) ;; *[!0-9.]*|.|'') echo "GATE2_PROMOTE_Z is a number >= 0" >&2; exit 1 ;; esac
 [ "$GPU_HOURS" -le 150 ] || { echo "refused: GPU_HOURS $GPU_HOURS > 150 (strength1 + time1 must stay under 300)" >&2; exit 1; }
 case "$KL_ANCHOR" in 0) ;; *[!0-9.]*|.|'') echo "KL_ANCHOR is a weight >= 0" >&2; exit 1 ;; esac
+case "$PASS_ANCHOR" in 0) ;; *[!0-9.]*|.|'') echo "PASS_ANCHOR is a weight >= 0" >&2; exit 1 ;; esac
 [ -n "$KL_ANCHOR_MODEL" ] && [ "$KL_ANCHOR" = 0 ] && { echo "KL_ANCHOR_MODEL needs KL_ANCHOR > 0" >&2; exit 1; }
 # What this run fixes may not come back through EXTRA (the pilot refuses the rule switches itself).
 for a in $EXTRA; do
@@ -68,9 +75,10 @@ for a in $EXTRA; do
   case "$w" in --) continue ;; --*) ;; *) continue ;; esac
   for f in --train-heads --wait-head --wait-weight --engine-wait-head --think-labels --think-policy --think-weight \
            --think-timing --league-shares --league-past --league-fixed-k --league-fixed-model --kl-anchor-weight \
-           --kl-anchor-model --search-balance --league --pace --gate2-promote-z; do
+           --kl-anchor-model --search-balance --league --pace --gate2-promote-z --pass-anchor-weight \
+           --pass-anchor-model --non-pass-mass-weight; do
     if [[ "$f" == "$w"* ]]; then  # the flag itself or an abbreviation argparse would resolve to it
-      echo "refused: EXTRA sets $w ($f); strength1 fixes it (LEAGUE_SHARES, KL_ANCHOR, KL_ANCHOR_MODEL)" >&2
+      echo "refused: EXTRA sets $w ($f); strength1 fixes it (LEAGUE_SHARES, KL_ANCHOR, KL_ANCHOR_MODEL, PASS_ANCHOR, MASS_WEIGHT)" >&2
       exit 1
     fi
   done
@@ -127,6 +135,8 @@ done
 FIXED="${WIDE_ONNX:-$W2/engine/models/twin-s-clock-wide.onnx}"
 case "$FIXED" in /*) ;; *) FIXED="$PWD/$FIXED" ;; esac
 flags="--league-shares $LEAGUE_SHARES --league-fixed-model $FIXED --train-heads strength"
+[ "$PASS_ANCHOR" != 0 ] && flags="$flags --pass-anchor-weight $PASS_ANCHOR"
+[ "$MASS_WEIGHT" = 1 ] && flags="$flags --non-pass-mass-weight"
 [ "$KL_ANCHOR" != 0 ] && flags="$flags --kl-anchor-weight $KL_ANCHOR"
 [ -n "$KL_ANCHOR_MODEL" ] && flags="$flags --kl-anchor-model $KL_ANCHOR_MODEL"
 [ "$GATE2_PROMOTE_Z" != 0 ] && flags="$flags --gate2-promote-z $GATE2_PROMOTE_Z"
@@ -135,6 +145,8 @@ echo "strength1 run $RUNS_DIR/$RUN: $ITERS iterations of $GAMES_PER_ITER games, 
      "(self,past,fixed it13), --train-heads strength, KL anchor ${KL_ANCHOR}, gate2 equal_first (real rules)," \
      "cap $GPU_HOURS GPU-hours${BUILD_ID:+, shared build $BUILD_ID}"
 on="real rules, WIDE=1, pace, league (half vs fixed it13), --train-heads strength"
+[ "$PASS_ANCHOR" != 0 ] && on="$on, pass anchor $PASS_ANCHOR (P(pass) held at the generator's)"
+[ "$MASS_WEIGHT" = 1 ] && on="$on, policy rows weighted by non-pass share"
 [ "$KL_ANCHOR" != 0 ] && on="$on, KL anchor $KL_ANCHOR"
 [ -n "$EXTRA" ] && on="$on, EXTRA $EXTRA"
 echo "on: $on; off: playout cap, search options, q blend, surprise, opp-reply head, forced playouts, human data," \
@@ -148,7 +160,7 @@ echo "watchdog: cap cancels running jobs $cr," \
      "equal floor ${EQUAL_FLOOR:-0.40 absolute}; gate2 promote z $GATE2_PROMOTE_Z" \
      "$([ "$GATE2_PROMOTE_Z" = 0 ] && echo "(d >= 0 promotes: a promotion is not evidence of a gain)")"
 rc=0
-env -u GATE2_PROMOTE_Z -u KL_ANCHOR -u KL_ANCHOR_MODEL -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE \
+env -u GATE2_PROMOTE_Z -u PASS_ANCHOR -u MASS_WEIGHT -u KL_ANCHOR -u KL_ANCHOR_MODEL -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE \
   CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" EQUAL_FLOOR="$EQUAL_FLOOR" RUN="$RUN" DRY_RUN="$DRY_RUN" BUILD="$BUILD" BUILD_ID="$BUILD_ID" WIDE=1 ITERS="$ITERS" \
   GAMES_PER_ITER="$GAMES_PER_ITER" GPU_HOURS="$GPU_HOURS" CHAIN="$CHAIN" PACE=1 LEAGUE=1 THINK=0 GATE2=1 \
   GATE2_RULE=equal_first EXTRA="$flags" NO_PULL=1 PILOT_PULLED=1 bash "$PILOT" || rc=$?

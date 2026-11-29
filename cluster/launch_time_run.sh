@@ -61,7 +61,8 @@ for a in $EXTRA; do
   for f in --train-heads --wait-head --wait-weight --engine-wait-head --think-labels --think-policy --think-weight \
            --think-timing --league-shares --league-past --league-fixed-k --league-fixed-model --kl-anchor-weight \
            --kl-anchor-model --search-balance --league --pace --gate2-promote-z --surprise-weight --surprise-prior --opp-reply-head \
-           --opp-reply-weight --search-q-blend --human-data; do
+           --opp-reply-weight --search-q-blend --human-data --human-weight --selfplay-engine-args \
+           --pass-anchor-weight --non-pass-mass-weight; do
     if [[ "$f" == "$w"* ]]; then  # the flag itself or an abbreviation argparse would resolve to it
       echo "refused: EXTRA sets $w ($f); time1 fixes it (LEAGUE_SHARES, THINK_TIMING; the trunk stays frozen)" >&2
       exit 1

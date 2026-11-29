@@ -18,7 +18,8 @@ ENGINE_OPTIONS = "--durative-tree --sit-plane --fifty-move-draw --pace-k-min --o
 LOOP_OPTIONS = ("--real-rules --wide --pace --league --think-labels --gate2 --gate2-rule --gate2-game-rules "
                 "--train-heads --wait-head --engine-wait-head")
 STRENGTH_FLAGS = ("--real-rules --pace --league --gate2 --gate2-rule equal_first --gate2-game-rules real "
-                  "--league-shares 0.5,0,0.5 --league-fixed-model {FIXED} --train-heads strength")
+                  "--league-shares 0.5,0,0.5 --league-fixed-model {FIXED} --train-heads strength "
+                  "--pass-anchor-weight 1 --non-pass-mass-weight")
 TIME_FLAGS = ("--real-rules --pace --league --think-labels --think-policy --think-weight 0.1 --gate2 --gate2-rule "
               "time_first --gate2-game-rules real --league-shares 0.5,0,0.5 --league-fixed-model {FIXED} --train-heads time --wait-head "
               "--engine-wait-head true --think-timing")
@@ -34,7 +35,7 @@ class Runs(Pilot):
         self.loop(LOOP_OPTIONS)
         self.S = STRENGTH_FLAGS.format(FIXED=tmp / "wide.onnx")
         self.T = TIME_FLAGS.format(FIXED=tmp / "wide.onnx")
-        for key in ("KL_ANCHOR", "KL_ANCHOR_MODEL", "EQUAL_FLOOR", "CAP_CANCEL_RUNNING", "GATE2_PROMOTE_Z", "LEAGUE_SHARES", "THINK_TIMING", "BUILD_ID", "BUILD_FROM",
+        for key in ("KL_ANCHOR", "KL_ANCHOR_MODEL", "PASS_ANCHOR", "MASS_WEIGHT", "EQUAL_FLOOR", "CAP_CANCEL_RUNNING", "GATE2_PROMOTE_Z", "LEAGUE_SHARES", "THINK_TIMING", "BUILD_ID", "BUILD_FROM",
                     "DRY_BUILD_LINE", "STRENGTH_PILOT", "TIME_PILOT"):
             self.env.pop(key, None)
 
@@ -153,6 +154,10 @@ def test_two_runs_one_checkout_one_build(runs):
     (TIME, {"EXTRA": "--hybrid"}, "EXTRA sets --hybrid"),  # the pilot's own refusal
     (STRENGTH, {"KL_ANCHOR_MODEL": "x.pt"}, "KL_ANCHOR_MODEL needs KL_ANCHOR"),
     (STRENGTH, {"KL_ANCHOR": "abc"}, "KL_ANCHOR is a weight"),
+    (STRENGTH, {"PASS_ANCHOR": "x"}, "PASS_ANCHOR is a weight"),
+    (STRENGTH, {"MASS_WEIGHT": 2}, "MASS_WEIGHT is 0 or 1"),
+    (STRENGTH, {"EXTRA": "--pass-anchor-weight 0"}, "EXTRA sets --pass-anchor-weight"),
+    (TIME, {"EXTRA": "--selfplay-engine-args x"}, "EXTRA sets --selfplay-engine-args"),
     (TIME, {"THINK_TIMING": 2}, "THINK_TIMING is 0 or 1"),
     (TIME, {"GATE2_PROMOTE_Z": "x"}, "GATE2_PROMOTE_Z is a number"),
     (STRENGTH, {"EQUAL_FLOOR": "0.3"}, "EQUAL_FLOOR is relative"),
@@ -172,16 +177,17 @@ def test_a_pin_without_the_engine_wait_head_is_refused(runs):
     (runs.tmp / "ref").write_text(BEFORE_ENGINE_WAIT_HEAD + "\n")
     r = runs.run(TIME, DRY_RUN=1, BUILD=1)
     assert r.returncode == 1 and "does not contain 5edc683 (--engine-wait-head)" in r.stderr
-    # strength1 does not need it
+    # strength1 does not need it (it needs the pass anchor, 366ad78, which came later)
     r = runs.run(STRENGTH, DRY_RUN=1, BUILD=1)
-    assert "does not contain" not in r.stderr
+    assert "5edc683" not in r.stderr and "does not contain 366ad78 (--pass-anchor-weight)" in r.stderr
 
 
 def test_build_id_refuses_a_checkout_off_the_pin(runs):
     """BUILD_ID never moves the checkout: off the pin it is refused (BUILD=1 would have moved it)."""
     (runs.tmp / "ref").write_text(subprocess.run(["git", "-C", W2, "rev-parse", "HEAD~1"], capture_output=True,
                                                  text=True).stdout.strip() + "\n")
-    r = runs.run(STRENGTH, DRY_RUN=1, BUILD_ID="4242")
+    # (time1: HEAD~1 holds every commit it needs; strength1 now needs the fork HEAD's pass anchor)
+    r = runs.run(TIME, DRY_RUN=1, BUILD_ID="4242")
     assert r.returncode == 1 and "refused with BUILD_ID=4242" in r.stderr and "not the pin" in r.stderr
 
 
@@ -237,3 +243,12 @@ def test_gate2_promote_z_and_watchdog_settings(runs, which, run):
     assert " --gate2-promote-z 1.645 WORKERS=3" in chain_lines(r.stderr, run + "z")[0] or \
         "--gate2-promote-z 1.645" in chain_lines(r.stderr, run + "z")[0]
     assert "cap cancels running jobs off (pending only), equal floor 0.40 absolute; gate2 promote z 1.645" in r.stdout
+
+
+def test_strength_pass_anchor_and_mass_weight_can_be_switched_off(runs):
+    r = runs.run(STRENGTH, DRY_RUN=1, BUILD=1, PASS_ANCHOR=0, MASS_WEIGHT=0, RUN="strength1np")
+    assert r.returncode == 0, r.stderr
+    flags = runs.S.replace(" --pass-anchor-weight 1 --non-pass-mass-weight", "")
+    assert f"WAVE2_EXTRA={flags} WORKERS=3" in chain_lines(r.stderr, "strength1np")[0]
+    r = runs.run(STRENGTH, DRY_RUN=1, BUILD=1, PASS_ANCHOR="0.5", RUN="strength1h")
+    assert "--pass-anchor-weight 0.5 --non-pass-mass-weight" in chain_lines(r.stderr, "strength1h")[0]
