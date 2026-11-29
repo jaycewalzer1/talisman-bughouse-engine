@@ -3,7 +3,7 @@
 # 6.3): rl-loop --exploit fairy runs it for each planned external segment, from the repo root.
 #   bash cluster/fairy_segment.sh SEGMENT_DIR DATA_DIR GENERATOR SEED GAMES WAVE2_JSON
 # Env: FAIRY_K (110: both teams think at most own clock / K), FAIRY_THREADS (2 per Fairy seat process),
-# FAIRY_WORKERS (1 game at a time), FAIRY_BASE_MS (60000), FAIRY_BINARY (default the submodule build,
+# FAIRY_WORKERS (1 game at a time), FAIRY_BASE_MS (60000), FAIRY_RULES (v3, or real: docs/real_rules.md), FAIRY_BINARY (default the submodule build,
 # third_party/Fairy-Stockfish/src/stockfish; cluster/build_fairy.sh builds it), WAVE2_BINARY (default the arena's),
 # DRY_RUN=1 (print the command, run nothing).
 # Out: HDST chunks DATA_DIR/fairy_<SEED>_<game>.dst, SEGMENT_DIR/games.jsonl, ms_per_node.json and, last,
@@ -46,7 +46,7 @@ fi
 
 cmd=(.venv/bin/python -m arena.fairy_selfplay --segment-dir "$SEG" --data-dir "$DATA" --generator "$GEN"
      --seed "$SEED" --games "$GAMES" --wave2-json "$W2J" --k "$K" --threads "$THREADS" --workers "$WORKERS"
-     --base-ms "$BASE_MS" --fairy-binary "$FAIRY")
+     --base-ms "$BASE_MS" --fairy-binary "$FAIRY" --rules "${FAIRY_RULES:-v3}")
 [ -n "${WAVE2_BINARY:-}" ] && cmd+=(--wave2-binary "$(abs "$WAVE2_BINARY")")
 if [ "${DRY_RUN:-0}" = 1 ]; then
   printf 'DRY_RUN'; printf ' %q' "${cmd[@]}"; echo

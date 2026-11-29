@@ -24,7 +24,8 @@
 # RUN_ROOT/STOP_WORKERS (the watchdog's GPU-hour cap) means merge only.
 # Settings: GATE2_GAMES (400 per arm, 200 pairs), GATE2_PARTS (4), GATE2_BASE_MS (60000), GATE2_FREE_K (160),
 # GATE2_EQUAL_K (110), GATE2_SEED_BASE (7000), GATE2_OPP_SIT (observed|own_k), GATE2_ARMS ("equal free"),
-# GATE2_TIME (05:00:00), MAX_TRIES (3), DRY_RUN (1: print the sbatch commands, submit nothing), NO_SUBMIT,
+# GATE2_RULES (v3, or real: arena.sim.RULES_REAL, docs/real_rules.md; recorded in the settings only when real, so
+# older net dirs compare as before), GATE2_TIME (05:00:00), MAX_TRIES (3), DRY_RUN (1: print the sbatch commands, submit nothing), NO_SUBMIT,
 # SBATCH_DEPENDENCY (e.g. afterok:<build job>; sbatch does not read it, so it is passed as --dependency).
 # Spec v8 (docs/custom_engine_spec_v8_exploiters.md 6.4), all off unless asked for:
 #   fairy  arm vs Fairy-Stockfish at equal pace (docs/fairy_equal_pace.md): pool arena/pools/wave2_fairy.json,
@@ -56,6 +57,7 @@ EQUAL_K="${GATE2_EQUAL_K:-110}"
 SEED_BASE="${GATE2_SEED_BASE:-7000}"
 OPP_SIT="${GATE2_OPP_SIT:-observed}"
 ARMS="${GATE2_ARMS:-equal free}"
+GATE2_RULES="${GATE2_RULES:-v3}"
 FAIRY_K="${GATE2_FAIRY_K:-110}"
 FAIRY_THREADS="${GATE2_FAIRY_THREADS:-2}"
 FAIRY_WORKERS="${GATE2_FAIRY_WORKERS:-1}"
@@ -66,6 +68,7 @@ for v in GAMES PARTS BASE_MS FREE_K EQUAL_K SEED_BASE MAX_TRIES FAIRY_K FAIRY_TH
   case "${!v}" in ''|*[!0-9]*) echo "gate2: $v must be a whole number, not '${!v}'" >&2; exit 2 ;; esac
 done
 case "$OPP_SIT" in observed|own_k) ;; *) echo "gate2: GATE2_OPP_SIT is observed or own_k" >&2; exit 2 ;; esac
+case "$GATE2_RULES" in v3|real) ;; *) echo "gate2: GATE2_RULES is v3 or real" >&2; exit 2 ;; esac
 for a in $ARMS; do case "$a" in equal|free|fairy) ;; *) echo "gate2: unknown arm '$a' (equal, free, fairy)" >&2; exit 2 ;; esac; done
 [ "$PARTS" -ge 1 ] && [ $((GAMES % (2 * PARTS))) -eq 0 ] || { echo "GATE2_GAMES must split into colour-swapped pairs over $PARTS parts" >&2; exit 2; }
 # eval.sbatch takes its folder relative to the repo's runs/ (it writes runs/<NAME>)
@@ -76,17 +79,23 @@ SHA=$( (sha256sum "$ONNX" 2>/dev/null || shasum -a 256 "$ONNX") | cut -c1-64)
 OUT="$RUN_ROOT/gate2/nets/${SHA:0:16}"
 SETTINGS=$($PY -c '
 import json, sys
-g, p, b, f, e, s, o, arms = sys.argv[1:]
-print(json.dumps({"games": int(g), "parts": int(p), "base_ms": int(b), "free_k": int(f), "equal_k": int(e),
-                  "seed_base": int(s), "opp_sit": o, "arms": arms.split()}, sort_keys=True))' \
-  "$GAMES" "$PARTS" "$BASE_MS" "$FREE_K" "$EQUAL_K" "$SEED_BASE" "$OPP_SIT" "$ARMS")
+g, p, b, f, e, s, o, arms, rules = sys.argv[1:]
+d = {"games": int(g), "parts": int(p), "base_ms": int(b), "free_k": int(f), "equal_k": int(e),
+     "seed_base": int(s), "opp_sit": o, "arms": arms.split()}
+if rules != "v3":
+    d["rules"] = rules
+print(json.dumps(d, sort_keys=True))' \
+  "$GAMES" "$PARTS" "$BASE_MS" "$FREE_K" "$EQUAL_K" "$SEED_BASE" "$OPP_SIT" "$ARMS" "$GATE2_RULES")
 # The fairy arm's own settings (spec v8): recorded in config.json "arm_settings" and compared per arm.
 FAIRY_SETTINGS=$($PY -c '
 import json, sys
-g, p, b, s, o, k, t, w = sys.argv[1:]
-print(json.dumps({"games": int(g), "parts": int(p), "base_ms": int(b), "seed_base": int(s), "opp_sit": o, "k": int(k),
-                  "threads": int(t), "workers": int(w)}, sort_keys=True))' \
-  "$GAMES" "$PARTS" "$BASE_MS" "$SEED_BASE" "$OPP_SIT" "$FAIRY_K" "$FAIRY_THREADS" "$FAIRY_WORKERS")
+g, p, b, s, o, k, t, w, rules = sys.argv[1:]
+d = {"games": int(g), "parts": int(p), "base_ms": int(b), "seed_base": int(s), "opp_sit": o, "k": int(k),
+     "threads": int(t), "workers": int(w)}
+if rules != "v3":
+    d["rules"] = rules
+print(json.dumps(d, sort_keys=True))' \
+  "$GAMES" "$PARTS" "$BASE_MS" "$SEED_BASE" "$OPP_SIT" "$FAIRY_K" "$FAIRY_THREADS" "$FAIRY_WORKERS" "$GATE2_RULES")
 same_settings() {  # $1: a JSON file holding the settings (or a config.json with "settings"); "arms" is not compared
   $PY -c '
 import json, sys
@@ -338,11 +347,11 @@ EOF
 
 # Warm measurement: a cold first-measured arm reads ~20% slow and gets ~20% fewer nodes per clock second
 # (docs/speed_gap.md, 4ffe3f6, audit #4).
-W2=(POOL=arena/pools/wave2.json SETUP=pool OPENINGS=bughouse RULES=v3 MEASURE=1 MEASURE_NODES=800
+W2=(POOL=arena/pools/wave2.json SETUP=pool OPENINGS=bughouse RULES="$GATE2_RULES" MEASURE=1 MEASURE_NODES=800
     "WARM_KINDS=upstream wave2" "MEASURE_WARM_MS=${MEASURE_WARM_MS:-3000}" "MEASURE_REPEATS=${MEASURE_REPEATS:-10}")
 # Spec v8: the fairy arm's extra job settings (Fairy pool and opponent, its workers, load-true measurement, our engine
 # off the Fairy cores, pace telemetry per part).
-FAIRY_W2=(POOL=arena/pools/wave2_fairy.json SETUP=pool OPENINGS=bughouse RULES=v3 MEASURE=1 MEASURE_NODES=800
+FAIRY_W2=(POOL=arena/pools/wave2_fairy.json SETUP=pool OPENINGS=bughouse RULES="$GATE2_RULES" MEASURE=1 MEASURE_NODES=800
           "WARM_KINDS=wave2" "MEASURE_WARM_MS=${MEASURE_WARM_MS:-3000}" "MEASURE_REPEATS=${MEASURE_REPEATS:-10}"
           "WORKERS=$FAIRY_WORKERS" "MEASURE_UNDER_FAIRY=$FAIRY_THREADS" "FAIRY_RESERVED_THREADS=$FAIRY_THREADS")
 reuse_arm() {  # $1 arm: copy it from a GATE2_REUSE_ROOT run with the same settings, options and engine code
@@ -370,7 +379,7 @@ reuse_arm() {  # $1 arm: copy it from a GATE2_REUSE_ROOT run with the same setti
     if ! $PY - "$other/config.json" "$OUT/config.json" "$1" <<'EOF'
 import json, sys
 o, m, arm = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
-keys = ("games", "parts", "base_ms", "seed_base", "opp_sit") + {"equal": ("equal_k",), "free": ("free_k",)}.get(arm, ())
+keys = ("games", "parts", "base_ms", "seed_base", "opp_sit", "rules") + {"equal": ("equal_k",), "free": ("free_k",)}.get(arm, ())
 same = (o["sha256"] == m["sha256"] and all(o["settings"].get(k) == m["settings"].get(k) for k in keys)
         and (o.get("arm_settings") or {}).get(arm) == (m.get("arm_settings") or {}).get(arm)
         and {k: v for k, v in o["contender_kw"].get(arm, {}).items() if k != "model"}

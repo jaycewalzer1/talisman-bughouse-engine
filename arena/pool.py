@@ -281,7 +281,7 @@ def make_schedule(pool: Pool, n_pairs: int, *, seed: int = 0, openings: str = "t
                 "max_plies": max_plies, "charge_wall_time": False,
             })
             if rules and rules != "v2":
-                specs[-1]["rules"] = rules  # arena.run.play_game: "v3" = arena.sim.RULES_V3
+                specs[-1]["rules"] = rules  # arena.run.play_game: "v3" = RULES_V3, "real" = RULES_REAL
                 if sitoff_ms is not None:
                     specs[-1]["sitoff_ms"] = int(sitoff_ms)  # replaces RULES_V3's; 0 = never adjudicate
     return specs
@@ -768,9 +768,10 @@ def main(argv=None) -> int:
             p.add_argument("--base-ms", type=int, default=60000)
             p.add_argument("--channel-delay-ms", type=int, default=0)
             p.add_argument("--max-plies", type=int, default=400)
-            p.add_argument("--rules", choices=("v2", "v3"), default="v2",
-                           help="arena rules profile: v2 (default, as before) or v3 (arena.sim.RULES_V3, spec v3 D4: "
-                                "min move time and lag, scaled ply cap with scored aborts, sit-off adjudication)")
+            p.add_argument("--rules", choices=("v2", "v3", "real"), default="v2",
+                           help="arena rules profile: v2 (default, as before), v3 (arena.sim.RULES_V3, spec v3 D4: "
+                                "min move time and lag, scaled ply cap with scored aborts, sit-off adjudication) or "
+                                "real (arena.sim.RULES_REAL: v3 without sit-off adjudication, docs/real_rules.md)")
             p.add_argument("--sitoff-ms", type=int, default=None,
                            help="with --rules v3: sit-off adjudication after this much mutual sitting instead of "
                                 "RULES_V3's 5000 ms; 0 = never")

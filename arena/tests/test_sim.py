@@ -797,3 +797,32 @@ def test_partners_sitting_out_a_sitoff_lose_for_their_team():
     sim, _, _ = make(state, {s: _all_wait for s in SEATS}, sitoff_ms=3000, sitoff_unadjudicated=0.0)
     res = sim.run()
     assert res.reason == "sitoff_adjudicated" and res.result == "T1"
+
+
+# ---- real rules (docs/real_rules.md)
+
+def test_real_rules_never_adjudicate_a_sitoff():
+    from arena.sim import RULES_REAL, rules_profile
+
+    assert RULES_REAL["sitoff_ms"] is None
+    kw = rules_profile("real", seed=5, base_ms=10_000)
+    sim, _, _ = make(FakeState(base_ms=10_000), {s: _all_wait for s in SEATS},
+                     **{k: v for k, v in kw.items() if k != "seed"})
+    assert not sim.adjudicates_sitoffs
+    res = sim.run()
+    # Nobody moves: the game runs until a clock is out, as a real game would.
+    assert res.reason in ("flag", "double_flag")
+
+
+def test_real_ply_cap_cannot_end_a_game_before_the_flags():
+    from arena.sim import RULES_V3, real_max_plies, rules_profile
+
+    # Every landing costs at least min_move_ms and there is no increment: four clocks of base_ms run out within
+    # 4 x base / min_move plies.
+    for base in (60_000, 120_000, 180_000):
+        assert real_max_plies(base) * RULES_V3["min_move_ms"] > 4 * base
+        assert rules_profile("real", 1, base)["max_plies"] == real_max_plies(base)
+    assert rules_profile("v3", 1, 60_000) == {**RULES_V3, "seed": 1}
+    assert rules_profile("v2", 1) is None
+    with pytest.raises(ValueError):
+        rules_profile("v4", 1)

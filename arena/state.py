@@ -160,7 +160,7 @@ class BughouseState:
 def state_rules(rules: str | None) -> dict:
     """BughouseState keywords for an arena rules profile: "v3" keeps the defaults (repetition draw, exact-tie
     double flag draw); "v2" or None turns both off, so '--rules v2' plays exactly the pre-v3 arena."""
-    if rules == "v3":
+    if rules in ("v3", "real"):  # real (docs/real_rules.md) keeps v3's board rules
         return {}
     if rules in (None, "v2"):
         return {"repetition": False, "double_flag_draw": False}

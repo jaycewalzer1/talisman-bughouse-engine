@@ -166,7 +166,7 @@ def outcome_of(result: str, learner: str) -> int:
 
 def play_game(spec: dict, factories: dict) -> dict:
     """One game; returns its games.jsonl line. Raises when a player crashed (the caller replays)."""
-    from arena.sim import RULES_V3, Simulator
+    from arena.sim import Simulator, rules_profile
     from arena.state import BughouseState, state_rules
 
     t0 = time.perf_counter()
@@ -180,9 +180,10 @@ def play_game(spec: dict, factories: dict) -> dict:
     if proc is not None:
         proc.acquire()
     try:
-        state = BughouseState(spec["base_ms"], 0, fens=spec["fens"], **state_rules("v3"))
+        rules = spec.get("rules", "v3")  # "real": docs/real_rules.md
+        state = BughouseState(spec["base_ms"], 0, fens=spec["fens"], **state_rules(rules))
         sim = Simulator(state, players, game_id=spec["game_id"], setup="fairy-exploit",
-                        **{**RULES_V3, "seed": spec["seed"]})
+                        **rules_profile(rules, spec["seed"], spec["base_ms"]))
         result = sim.run()  # a player's exception propagates: a crash, replayed by the caller
         end = "discard" if result.reason in ("aborted", "max_plies") else "normal"
         path = os.path.join(spec["data_dir"], chunk_name(spec["run_seed"], spec["game"]))
@@ -249,6 +250,7 @@ def summarize(args, games: list[dict], errors: int, ms_rec: dict) -> dict:
            if wall_s else None,
            "pace_unfair": learner_ratio is not None and not UNFAIR_BAND[0] <= learner_ratio <= UNFAIR_BAND[1],
            "fairy_threads": args.threads, "fairy_hash_mb": HASH_MB, "workers": args.workers, "base_ms": args.base_ms,
+           "rules": args.rules,
            "openings": OPENINGS, "seed": args.seed, "generator": os.path.abspath(args.generator),
            "generator_sha256": sha256(args.generator) if os.path.isfile(args.generator) else None,
            "fairy_stops": sum(g["fairy"]["stops"] for g in games)}
@@ -372,7 +374,8 @@ def run(args, factories: dict | None = None, measure=None) -> int:
                 learner = "T2" if swap else "T1"
                 spec = {"game": g, "entry": e, "game_id": f"f{args.seed}_{g:04d}", "seed": args.seed * 100003 + e,
                         "run_seed": args.seed, "learner_team": learner, "fairy_team": "T1" if swap else "T2",
-                        "opening_id": pair.id, "fens": pair.fens, "base_ms": args.base_ms, "data_dir": args.data_dir}
+                        "opening_id": pair.id, "fens": pair.fens, "base_ms": args.base_ms, "data_dir": args.data_dir,
+                        "rules": args.rules}
                 try:
                     row = play_game(spec, facs)
                 except Exception as exc:  # noqa: BLE001 - replayed with the next schedule entry
@@ -426,6 +429,8 @@ def parse_args(argv=None):
     ap.add_argument("--threads", type=int, default=2, help="threads per Fairy seat process")
     ap.add_argument("--workers", type=int, default=1, help="games at a time")
     ap.add_argument("--base-ms", type=int, default=60000)
+    ap.add_argument("--rules", choices=("v3", "real"), default="v3",
+                    help="arena rules profile: v3 (RULES_V3) or real (RULES_REAL, docs/real_rules.md)")
     ap.add_argument("--wave2-binary", default=None)
     ap.add_argument("--fairy-binary", default=None)
     ap.add_argument("--ms-per-node", type=float, default=None, help="skip the measurement (tests)")

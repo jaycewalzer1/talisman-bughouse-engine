@@ -113,8 +113,14 @@ WAVE2_HYBRID_FLAGS = {"hybrid_mode": ("HybridMode", "off"), "hybrid_event_lands"
                       "hybrid_margin_permille": ("HybridMarginPermille", 20),
                       "hybrid_pass_prior_permille": ("HybridPassPriorPermille", 150)}
 WAVE2_FLAGS.update(WAVE2_HYBRID_FLAGS)
+# Real rules (docs/real_rules.md): SitPlane always puts 1 in the network's sit plane for every team (any seat may
+# wait, whatever the clocks); FiftyMoveDraw false drops the fifty-move draw from the tree, as the arena has none.
+# Sent only when not the engine default, like the wave 2c flags.
+WAVE2_REAL_RULES_FLAGS = {"sit_plane": ("SitPlane", "lead"), "fifty_move_draw": ("FiftyMoveDraw", True)}
+WAVE2_FLAGS.update(WAVE2_REAL_RULES_FLAGS)
 # Combo flags and their values (the engine's combo options; probe and priced are specified, not built).
-WAVE2_COMBO_VALUES = {"HybridMode": ("off", "gate"), "HybridEventLands": ("all", "sit", "none")}
+WAVE2_COMBO_VALUES = {"HybridMode": ("off", "gate"), "HybridEventLands": ("all", "sit", "none"),
+                      "SitPlane": ("lead", "always")}
 # Integer flags and their ranges (the engine's spin limits); every other flag is a check (true/false).
 WAVE2_INT_RANGES = {"PassCapK": (1, 64), "TeamTreeReuseToleranceMs": (0, 5000), "JointPlanFreePermille": (0, 1000),
                     "PlanCarryPermille": (0, 1000), "HybridMaxWaitMs": (0, 10000), "HybridMinClockMs": (0, 600000),
@@ -713,7 +719,8 @@ def wave2_flag_options(**overrides) -> dict:
         raise ValueError("hybrid_mode needs durative_tree false (the hybrid acts on the v3 tree only)")
     if out["HybridMode"] == "off" and any(out[u] != d for u, d in list(WAVE2_HYBRID_FLAGS.values())[1:]):
         raise ValueError("a hybrid knob needs hybrid_mode gate")
-    for uci, default in (*WAVE2_CONTINUITY_FLAGS.values(), *WAVE2_HYBRID_FLAGS.values()):
+    for uci, default in (*WAVE2_CONTINUITY_FLAGS.values(), *WAVE2_HYBRID_FLAGS.values(),
+                         *WAVE2_REAL_RULES_FLAGS.values()):
         if out[uci] == default and type(out[uci]) is type(default):
             del out[uci]
     return out

@@ -58,6 +58,30 @@ RULES_V3 = {
 }
 
 
+# Real rules (docs/real_rules.md): RULES_V3 without the sit-off adjudication, which no bughouse rule set has (a
+# mutual sit lasts until someone moves or flags), and a ply cap that cannot end a game a flag would not have
+# ended first (real_max_plies). The minimum move time and lag stay: they model latency, not a rule.
+RULES_REAL = {**RULES_V3, "sitoff_ms": None, "sitoff_unadjudicated": 0.0}
+
+
+def real_max_plies(base_ms: int | None, min_move_ms: int = RULES_V3["min_move_ms"]) -> int:
+    """The ply cap of the real-rules profile: every landing costs its mover at least ``min_move_ms`` and there
+    is no increment, so after this many plies every clock is out; a game reaching it has flagged first."""
+    return 4 * -(-(base_ms or 60000) // min_move_ms) + 4
+
+
+def rules_profile(name: str | None, seed: int, base_ms: int | None = None) -> dict | None:
+    """Simulator keywords of an arena rules profile: "v3" RULES_V3, "real" RULES_REAL with real_max_plies,
+    seeded by the game seed; None for "v2" or None (the caller's old keywords)."""
+    if name == "v3":
+        return {**RULES_V3, "seed": seed}
+    if name == "real":
+        return {**RULES_REAL, "seed": seed, "max_plies": real_max_plies(base_ms)}
+    if name in (None, "v2"):
+        return None
+    raise ValueError(f"unknown rules profile {name!r}")
+
+
 def scaled_max_plies(base_ms: int | None) -> int:
     """Safety cap on total plies (both boards) scaled with the base time: 400 at 60 s and below, 1200 at
     180 s. Every engine game seen so far ended well before it (audit section 5, rules 1)."""
