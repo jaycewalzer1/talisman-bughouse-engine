@@ -363,19 +363,71 @@ case " $* " in *" --parsable "*) echo "$n" ;; *) echo "Submitted batch job $n" ;
 """
 
 
+# The dry runs' git: the real wave2-hivemind checkout is never moved. Its HEAD is $FAKE_DIR/w2_head (the real HEAD
+# at the start) and its `status --porcelain` $FAKE_DIR/w2_status; a checkout, fetch, pull, ... of it or of this repo
+# is logged to $FAKE_DIR/git.tsv and not run. Every other call (reads, scratch repos) is the real git.
+FAKE_GIT = r"""#!/bin/bash
+dir=$PWD; i=1; sub=""
+while [ $i -le $# ]; do
+  a=${!i}
+  case "$a" in
+    -C) i=$((i + 1)); d=${!i}; case "$d" in /*) dir=$d ;; *) dir=$dir/$d ;; esac ;;
+    -c) i=$((i + 1)) ;;
+    *) sub=$a; break ;;
+  esac
+  i=$((i + 1))
+done
+real=$(cd "$dir" 2>/dev/null && pwd -P)
+rest="${*:$i}"
+mutating=0
+case "$sub" in checkout|switch|reset|fetch|pull|merge|rebase|stash|commit|clean|submodule|restore) mutating=1 ;; esac
+if [ "$real" = "$W2_REAL" ]; then
+  case "$rest" in
+    "rev-parse HEAD") cat "$FAKE_DIR/w2_head"; exit 0 ;;
+    "status --porcelain"*) cat "$FAKE_DIR/w2_status" 2>/dev/null; exit 0 ;;
+  esac
+  if [ $mutating = 1 ]; then
+    printf 'w2\t%s\n' "$rest" >> "$FAKE_DIR/git.tsv"
+    [ "$sub" = checkout ] && echo "${!#}" > "$FAKE_DIR/w2_head"
+    exit 0
+  fi
+elif [ $mutating = 1 ] && [ "$real" = "$REPO_REAL" ]; then
+  printf 'repo\t%s\n' "$rest" >> "$FAKE_DIR/git.tsv"
+  exit 0
+fi
+exec "$REAL_GIT" "$@"
+"""
+
+W2_REAL = os.path.realpath(os.path.join(REPO, "third_party", "wave2-hivemind"))
+
+
+def w2_checkout_state():
+    """The real wave2-hivemind checkout: (branch or None when detached, HEAD sha)."""
+    branch = subprocess.run(["git", "-C", W2_REAL, "symbolic-ref", "-q", "HEAD"], capture_output=True, text=True)
+    head = subprocess.run(["git", "-C", W2_REAL, "rev-parse", "HEAD"], capture_output=True, text=True)
+    return (branch.stdout.strip() or None, head.stdout.strip() or None)
+
+
 @pytest.fixture
 def fake_slurm(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "sbatch").write_text(FAKE_SBATCH)
     (bin_dir / "squeue").write_text("#!/bin/bash\ncat \"$FAKE_DIR/queue\" 2>/dev/null\nexit 0\n")
-    for f in ("sbatch", "squeue"):
+    (bin_dir / "git").write_text(FAKE_GIT)
+    for f in ("sbatch", "squeue", "git"):
         os.chmod(bin_dir / f, 0o755)
+    before = w2_checkout_state()
+    (tmp_path / "w2_head").write_text((before[1] or "none") + "\n")
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(tmp_path), "NO_PULL": "1",
-           "USER": os.environ.get("USER", "me")}
+           "USER": os.environ.get("USER", "me"), "REAL_GIT": shutil.which("git") or "/usr/bin/git",
+           "W2_REAL": W2_REAL, "REPO_REAL": os.path.realpath(REPO)}
     for k in ("SBATCH_DEPENDENCY", "ROUND", "RUN", "CONFIG", "WAVE2_EXTRA", "OUT", "NAME", "ALLOW_BUSY", "BUILD"):
         env.pop(k, None)
-    return tmp_path, env
+    yield tmp_path, env
+    after = w2_checkout_state()
+    # Another session may commit on the checkout's branch meanwhile; a move off it (or of a detached HEAD) is ours.
+    assert after[0] == before[0] and (before[0] is not None or after[1] == before[1]), (before, after)
 
 
 def calls(tmp):
@@ -426,6 +478,30 @@ def test_launch_wave2c_dry_run_dependencies(fake_slurm):
     # a second launch takes the next round folder, never the old one
     p = subprocess.run(["bash", "cluster/launch_wave2c.sh"], cwd=REPO, env=env, capture_output=True, text=True)
     assert p.returncode == 0 and "wave2c/r2" in p.stdout
+
+
+@needs_w2
+def test_launch_wave2c_moves_only_the_fake_checkout(fake_slurm):
+    """A checkout off the pin is moved to it (the launcher's rule), but in the tests' git only: the real
+    wave2-hivemind checkout keeps its branch and HEAD (a test must never move it)."""
+    tmp, env = fake_slurm
+    env["W2C_RUNS"] = str(tmp / "wave2c")
+    pin = open(os.path.join(REPO, "cluster", "wave2_engine.ref")).read().strip()
+    before = w2_checkout_state()
+    (tmp / "w2_head").write_text("0" * 40 + "\n")
+    p = subprocess.run(["bash", "cluster/launch_wave2c.sh"], cwd=REPO, env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert f"wave2 engine: {pin} = cluster/wave2_engine.ref" in p.stdout
+    log = open(tmp / "git.tsv").read().splitlines()
+    assert [line for line in log if "\tcheckout " in line] == [f"w2\tcheckout -q --detach {pin}"]
+    assert open(tmp / "w2_head").read().strip() == pin
+    assert w2_checkout_state() == before
+    # a dirty checkout off the pin is refused, and nothing is moved
+    (tmp / "w2_head").write_text("0" * 40 + "\n")
+    (tmp / "w2_status").write_text(" M engine/src/x.cc\n")
+    p = subprocess.run(["bash", "cluster/launch_wave2c.sh"], cwd=REPO, env=env, capture_output=True, text=True)
+    assert p.returncode == 1 and "uncommitted changes" in p.stderr
+    assert open(tmp / "w2_head").read().strip() == "0" * 40 and w2_checkout_state() == before
 
 
 @needs_w2
