@@ -440,3 +440,30 @@ Preflight of the pin (`cluster/wave2_engine.ref`, now `5edc683`): strength1 need
 time1 needs `474a4ea`, `4c82a8b`, `1c0cfde` and `5edc683`. Tests: `tests/cluster/test_strength_time_runs.py`
 (dry-run commands, the two-runs-one-build sequence against the fake Slurm, refusals), fork
 `tests/test_engine_wait_head.py`, main `arena/tests/test_wait_head_flag.py`.
+
+### 11.1 Mac smoke (2026-11-29, `runs/smoke_ts/{time1s,strength1s,strength1kl}`, git-ignored)
+
+rl-loop end to end from the fork's `.venv`, engine `W2:engine/build-wait/hivemind` (at `1c0cfde`; `engine/` is
+unchanged up to the pin `5edc683`) for self-play, think-label reanalyse and the 100 ms match, `build-wait/hivemind.bin`
+for the arena. Network: it13 widened (`twin-s-clock-wide.onnx`, sha `42588f4c...`), lineage `twin-s-clock-w2w`.
+Each run's launcher flags exactly, plus the smoke settings `--base-mix 20000:1 --pace-nodes 32:96 --games 4
+--segment-games 2 --val-games 2 --match-games 2`, gate `--gate2-games 4 --gate2-parts 1 --gate2-base-ms 15000
+--gate2-min-pairs 2`. The gate is the real `gate2_match.sh` against the fake Slurm; a wrapper then plays each
+queued `g2_` job here with `eval.sbatch`'s `arena.pool run` line and the job's saved environment (warm 500 ms x 2;
+`env.sh`, `warm_engine.py`, `engine_parity.py` skipped, they are PACE-only). 2 iterations each (KL: 1).
+
+| Run | What ran | Markers |
+|---|---|---|
+| time1s | it1, it2: league plan `self 1, past 0, fixed 1` (fixed:k80 = the widened it13), every self-play and validation log `selfplay wait head: on`, think labels, 8 / 14 steps | `train.done` `heads_trainer_args` = `--train-heads time --wait-head --think-timing`; candidates' ONNX outputs end `wait, think_gain` (the incumbent has neither); `wave2.json` `"wait_head": true`; both arms' `contender_kw` `wait_head: true`; gate it1 not promoted ("drop in free [time_first]", free d -0.750), it2 not promoted ("no free gain", free d -0.250, equal d +0.500 no drop) |
+| strength1s | it1, it2, same league plan, no think, no wait head (`wave2.json` has no `wait_head`), 8 / 14 steps | `heads_trainer_args` = `--train-heads strength`; ONNX outputs as the incumbent's; it1 not promoted ("no equal gain", d -0.500), it2 promoted ([equal_first], equal d +0.000) |
+| strength1kl | it1 with `--kl-anchor-weight 0.05` (anchor `artifacts/distill/twin-s-clock-it13/best.pt`) | `heads_trainer_args` adds `--kl-anchor-weight 0.05 --kl-anchor-model ...`; `search_kl_anchor` 0.0048, all losses finite; promoted |
+
+`python3 cluster/league_pilot_status.py runs/smoke_ts/time1s` prints the trend table on the free arm under
+`time_first` (start 1.000, it1 0.250 DROP, it2 0.750, "not steady"), and strength1s on the equal arm under
+`equal_first`; the rule is read from `launch_settings.txt`'s `wave2_extra`, which the smoke wrote by hand (on PACE
+`launch_full_run.sh` writes it). With 2 pairs per arm these scores show the plumbing, not strength.
+
+Also checked by hand: `selfplay --wait-head true` on time1s's trained it1 candidate prints "the network has wait
+output" (in the smoke no candidate was promoted, so self-play itself only ran networks without the output). Found by
+the smoke and fixed: the default fixed league opponent was narrow it13 (engine refusal, see above). Not exercised:
+the promoted time1 path (a generator with a wait output in self-play), anything on PACE or TensorRT.
