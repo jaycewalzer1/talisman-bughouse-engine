@@ -109,6 +109,11 @@ def match(tmp_path):
     return Match(tmp_path)
 
 
+# docs/real_rules.md: the engine's real-rules options (rl-loop --real-rules), filled into both sides under SPRT_RULES=real
+REAL_KW = {"durative_tree": True, "sit_gate": False, "flag_loss": True, "sit_plane": "always",
+           "blockable_check_not_mate": True, "fifty_move_draw": False}
+
+
 def test_dry_run_prints_the_first_parts(match):
     r = match.call(DRY_RUN=1)
     assert r.returncode == 0, r.stderr
@@ -127,8 +132,10 @@ def test_dry_run_prints_the_first_parts(match):
         "k": 110, "base_ms": 60000, "part_pairs": 50, "max_games": 1700, "elo0": 0.0, "elo1": 20.0, "alpha": 0.05,
         "beta": 0.05, "seed_base": 9000, "rules": "real"}
     assert isinstance(s["rules_rev"], int)
-    assert config["candidate"]["kw"] == {"model": str(match.out / "candidate.onnx"), "clock_k": 110}
-    assert config["control"]["kw"] == {"model": str(match.out / "control.onnx"), "clock_k": 110}
+    # audit 2026-11-29: under real rules both engines search the real rules too, not the engine defaults
+    assert config["candidate"]["kw"] == {**REAL_KW, "model": str(match.out / "candidate.onnx"), "clock_k": 110}
+    assert config["control"]["kw"] == {**REAL_KW, "model": str(match.out / "control.onnx"), "clock_k": 110}
+    assert s["candidate_kw"] == s["control_kw"] == REAL_KW
     assert (match.out / "candidate.onnx").read_bytes() == b"candidate network"
     assert (match.out / "control.onnx").read_bytes() == b"control network"
     assert match.jobs() == [] and (match.out / "jobs.tsv").read_text() == ""
@@ -146,6 +153,7 @@ def test_settings_and_options(match):
     config = json.loads((match.out / "config.json").read_text())
     assert config["candidate"]["kw"]["cpuct_init"] == 2.5 and config["candidate"]["kw"]["clock_k"] == 160
     assert "rules_rev" not in config["settings"] and config["settings"]["candidate_kw"] == {"cpuct_init": 2.5}
+    assert "fifty_move_draw" not in config["candidate"]["kw"] and "sit_plane" not in config["control"]["kw"]
     # other settings later: refused, never mixed
     r = match.call(DRY_RUN=1, SPRT_PART_PAIRS=10, SPRT_MAX_GAMES=100, SPRT_K=110, SPRT_BASE_MS=120000,
                    SPRT_RULES="v3", SPRT_CANDIDATE_KW='{"cpuct_init": 2.5}')
@@ -166,6 +174,9 @@ def test_settings_and_options(match):
     ({"SPRT_CANDIDATE_KW": '{"think_head": true}'}, "may not set think_head"),
     ({"SPRT_CONTROL_KW": '{"model": "a.onnx"}'}, "may not set model"),
     ({"SPRT_CANDIDATE_KW": "[1]"}, "must be a JSON object"),
+    ({"SPRT_CANDIDATE_KW": '{"fifty_move_draw": true}'}, "is not real rules"),
+    ({"SPRT_CONTROL_KW": '{"sit_plane": "lead"}'}, "is not real rules"),
+    ({"SPRT_CONTROL_KW": '{"hybrid_mode": "gate"}'}, "is not real rules"),
     ({"SPRT_LABEL": "a b"}, "SPRT_LABEL"),
     ({"SPRT_INFLIGHT": 0}, "SPRT_INFLIGHT"),
 ])
@@ -182,7 +193,8 @@ def test_a_clear_winner_is_accepted_and_the_rest_cancelled(match):
     env = match.env_of("h2h_m1_p2")
     assert env["SEED"] == "9002" and env["OPPONENT"] == "wave2-self" and env["RULES"] == "real"
     assert json.loads(env["OPPONENT_KW"])["model"].endswith("h2h/m1/control.onnx")
-    assert json.loads(env["CONTENDER_KW"]) == {"model": str(match.out / "candidate.onnx"), "clock_k": 110}
+    assert json.loads(env["CONTENDER_KW"]) == {**REAL_KW, "model": str(match.out / "candidate.onnx"), "clock_k": 110}
+    assert json.loads(env["OPPONENT_KW"]) == {**REAL_KW, "model": str(match.out / "control.onnx"), "clock_k": 110}
     # nothing to submit while four parts are in flight
     again = match.call()
     assert again.returncode == 0 and "submitted" not in again.stdout and len(match.jobs()) == 4

@@ -14,6 +14,10 @@
 #   SPRT_SEED_BASE (9000; part k plays seed SPRT_SEED_BASE + k), SPRT_RULES (real: arena.sim.RULES_REAL,
 #   docs/real_rules.md; v3 on request), SPRT_CANDIDATE_KW / SPRT_CONTROL_KW (JSON player options of each side; model,
 #   clock_k and think_head are refused there: the networks are the arguments, k is SPRT_K, the think head stays off).
+#   Under SPRT_RULES=real both sides also play the engine's real rules (rl-loop --real-rules, as launch_final_match.sh
+#   REAL_RULES=1: durative_tree true, sit_gate false, flag_loss true, sit_plane always, blockable_check_not_mate true,
+#   fifty_move_draw false), filled into each side's kw where it does not set them; a kw that sets one otherwise, or
+#   the hybrid, is refused. Under v3 the kw are as given.
 # Job settings (not recorded): SPRT_INFLIGHT (4 parts queued or running at once), SPRT_LABEL (job names
 #   h2h_<label>_p<k>; default OUT's folder name), SPRT_TIME (05:00:00), MAX_TRIES (3 jobs a part, then GAVE_UP: the
 #   look moves past it), DRY_RUN (1: print the sbatch commands, submit nothing), NO_SUBMIT (merge only),
@@ -57,6 +61,15 @@ for name, raw in (("candidate_kw", sys.argv[2]), ("control_kw", sys.argv[3])):
     if bad:
         sys.exit(f"sprt: {name} may not set {', '.join(bad)} (the networks are the arguments, k is SPRT_K, "
                  "the think head stays off)")
+    if s["rules"] == "real":
+        # docs/real_rules.md: the engine options of rl-loop --real-rules, as arena player options (launch_final_match.sh)
+        real = {"durative_tree": True, "sit_gate": False, "flag_loss": True, "sit_plane": "always",
+                "blockable_check_not_mate": True, "fifty_move_draw": False}
+        off = {k: kw[k] for k in real if k in kw and kw[k] != real[k]}
+        if off or kw.get("hybrid") or kw.get("hybrid_mode", "off") != "off":
+            sys.exit(f"sprt: {name} {off or {'hybrid_mode': kw.get('hybrid_mode', kw.get('hybrid'))}} is not real "
+                     "rules (docs/real_rules.md); SPRT_RULES=real refuses it (SPRT_RULES=v3 for the v3 tree)")
+        kw = {**kw, **{k: v for k, v in real.items() if k not in kw}}
     s[name] = kw
 if s["rules"] == "real":
     sys.path.insert(0, ".")
