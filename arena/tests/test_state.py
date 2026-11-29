@@ -313,3 +313,24 @@ def test_rules_v2_profile_restores_the_old_arena():
     assert _play(s, shuffle * 3) is None  # no repetition draw under v2
     with pytest.raises(ValueError):
         state_rules("v9")
+
+
+def test_real_rules_count_repetitions_across_drops():
+    # docs/real_rules.md A10 (the user, 2026-11-29): under "real" a drop does not reset the count; v3 keeps the reset.
+    from arena.state import state_rules
+
+    assert state_rules("real") == {"repetition_drop_reset": False}
+    assert state_rules("v3") == {}
+    for rules, reset in (("v3", True), ("real", False)):
+        state = BughouseState(60000, **state_rules(rules))
+        assert state.repetition_drop_reset is reset
+
+
+def test_without_the_drop_reset_the_third_occurrence_across_a_drop_is_a_draw():
+    s = BughouseState(60000, fens={"A": ROOKS, "B": START}, repetition_drop_reset=False)
+    shuffle = [("A_white", "h1h2"), ("A_black", "b8b7"), ("A_white", "h2h1"), ("A_black", "b7b8")]
+    _play(s, shuffle)  # the start position has now occurred twice
+    # the same drop and triangulation as test_a_drop_resets_the_repetition_count: here it is the third occurrence
+    r = _play(s, [("A_white", "N@b7"), ("A_black", "b8b7"), ("A_white", "h1h2"), ("A_black", "b7b6"),
+                  ("A_white", "h2h1"), ("A_black", "b6b8")])
+    assert r == GameResult(result="draw", reason="repetition", board="A")

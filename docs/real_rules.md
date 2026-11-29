@@ -32,9 +32,9 @@ sources do not settle it.
 | A7 | **Any seat may sit (wait) at any time** | no source restricts waiting | real (the arena never had a sit gate) |
 | A8 | Sit-off adjudication: both on-turn seats sitting 5 s at once -> the lower clock **loses** | none; in a real game the lower clock must move, it does not lose | **fixed**: `RULES_REAL` has none (`--rules real`, `GATE2_RULES=real`, `FAIRY_RULES=real`) |
 | A9 | Ply cap, scored on the clocks: 400 plies at 60 s, 1200 at 180 s | none | **fixed** in `real`: the cap is 4 x base / min move time + 4 (`real_max_plies`), so every clock is out before it can bind |
-| A10 | Threefold repetition of one board's position = draw; the arena resets the count on any drop | OTB 2.2b has threefold (on claim) and no reset; FICS, chess.com say nothing | **open**: the drop reset is not in any source we have; the engine does not reset (see S4) |
+| A10 | Threefold repetition of one board's position = draw; the arena resets the count on any drop | OTB 2.2b has threefold (on claim) and no reset; FICS, chess.com say nothing | **fixed** (the user, 2026-11-29: no reset): `real` counts every occurrence since the start (`repetition_drop_reset=False`), as OTB and the engine (S4) do; v3 keeps the reset |
 | A11 | No fifty-move rule, insufficient material or draw by agreement | none of the three has a fifty-move rule for bughouse | real |
-| A12 | Minimum 100 ms per move plus 0-150 ms random lag, charged to the mover | none (online play has latency) | model: symmetric, kept; say if you want it 0 |
+| A12 | Minimum 100 ms per move plus 0-150 ms random lag, charged to the mover | none (online play has latency) | model: symmetric, kept (the user, 2026-11-29: keep) |
 | A13 | OTB-only: a player mated just after capturing may have the partner drop that piece as a last move; simultaneous results counted per board (OTB 1.9, 1.10, 2.2c) | OTB only | not applied: the arena follows the online sites, first decisive event ends the game |
 
 ### The self-play game (training data: `engine/src/tools/seat_clock_game.h`, `selfplay.cc`)
@@ -46,7 +46,7 @@ Every game the network trains on is ended by these, not by the arena.
 | S1 | Sit-off adjudication after 5 s (lower clock loses) | not real | **fixed**: `--sitoff-ms 0` (needs `--flag-loss true`) |
 | S2 | Mate rule: a drop-blockable check **is mate** unless the partner has a capture of a blocking piece right now (stock hivemind, `Board::can_partner_provide_blocking_piece`) | **not real**, and it differs from the arena (A3): hybrid1 and league1 self-play ran this way | **fixed**: `--blockable-check-not-mate true` (D5) in `--real-rules` |
 | S3 | Fifty-move draw (`rule50_count >= 100`) | not real, not in the arena | **fixed**: `--fifty-move-draw false` |
-| S4 | Threefold repetition per board, board only (no pockets), no reset on drops | matches OTB's text; differs from the arena's drop reset (A10) | open with A10 |
+| S4 | Threefold repetition per board, board only (no pockets), no reset on drops | matches OTB's text | real; the `real` arena now counts the same way (A10) |
 | S5 | Resignation at a low root value (training only) | not a rule; data choice | model, kept |
 | S6 | Macro-ply limit | safety | model, kept |
 | S7 | Min move time / lag / pace jitter as the arena | same as A12 | model |
@@ -86,11 +86,11 @@ Every game the network trains on is ended by these, not by the arena.
   --sit-plane always --sitoff-ms 0 --flag-loss true --blockable-check-not-mate true --fifty-move-draw false`.
   UCI: `SitGate false`, `SitPlane always`, `BlockableCheckNotMate true`, `FiftyMoveDraw false`, `DurativeTree true`.
 
-## Open decisions
+## Decisions (the user, 2026-11-29)
 
-1. A10 / S4, repetition: keep threefold on one board (OTB) and drop the arena's drop reset so the referee and the
-   engine agree, or keep the reset. No online source we read states either.
-2. A12, latency: keep the 100 ms minimum and 0-150 ms lag (symmetric) or set both to 0.
+1. A10 / S4, repetition: **no reset on drops.** Threefold on one board counts every occurrence since the start, in
+   the `real` arena as in the engine and the OTB laws.
+2. A12, latency: **kept**: the 100 ms minimum and 0-150 ms lag, the same for both sides.
 
 ## Promotion gate
 

@@ -29,11 +29,14 @@ class BughouseState:
     start_clocks_ms: optional per-seat starting clocks (e.g. time odds); seats not named start at base_ms.
     repetition: FICS-style repetition draw (RULES.md). On by default; False restores the old no-draw profile.
     double_flag_draw: an exact-tie double flag of two seats of different teams is a draw (rules v3). False
-    restores the old tie-break (the seat name decides); arena.state.state_rules("v2") gives the old profile."""
+    restores the old tie-break (the seat name decides); arena.state.state_rules("v2") gives the old profile.
+    repetition_drop_reset: a drop clears that board's repetition counts (v3, as before). False counts every
+    occurrence of the position since the start, as the OTB laws (2.2b) and the engine do (rules "real",
+    docs/real_rules.md A10)."""
 
     def __init__(self, base_ms: int, increment_ms: int = 0, fens: dict | None = None,
                  start_clocks_ms: dict | None = None, repetition: bool = True,
-                 double_flag_draw: bool = True):
+                 double_flag_draw: bool = True, repetition_drop_reset: bool = True):
         fens = fens or {}
         self.boards: dict[str, chess.variant.CrazyhouseBoard] = {
             b: chess.variant.CrazyhouseBoard(fens[b]) if b in fens else chess.variant.CrazyhouseBoard()
@@ -49,8 +52,9 @@ class BughouseState:
         self.start_clocks_ms: dict[str, int] = dict(self.clocks_ms)
         self.repetition = repetition
         self.double_flag_draw = double_flag_draw
+        self.repetition_drop_reset = repetition_drop_reset
         # Per board: how often each board-only position (placement, side to move, castling, ep; pockets
-        # ignored) occurred since the last drop on that board.
+        # ignored) occurred since the last drop on that board (since the start without repetition_drop_reset).
         self._seen: dict[str, dict[str, int]] = {b: {repetition_key(self.boards[b]): 1} for b in BOARDS}
         self.last_ms = 0  # simulated time of the last advance_clocks call
         self._result: GameResult | None = None
@@ -148,8 +152,8 @@ class BughouseState:
             self._result = GameResult(result=TEAM_OF[seat], reason="checkmate", board=board_name, loser_seat=loser)
         else:
             seen = self._seen[board_name]
-            if move.drop is not None:
-                seen.clear()  # FICS: any drop resets the repetition count on that board
+            if move.drop is not None and self.repetition_drop_reset:
+                seen.clear()  # v3: any drop resets the repetition count on that board
             key = repetition_key(board)
             seen[key] = seen.get(key, 0) + 1
             if self.repetition and seen[key] >= 3:
@@ -159,9 +163,12 @@ class BughouseState:
 
 def state_rules(rules: str | None) -> dict:
     """BughouseState keywords for an arena rules profile: "v3" keeps the defaults (repetition draw, exact-tie
-    double flag draw); "v2" or None turns both off, so '--rules v2' plays exactly the pre-v3 arena."""
-    if rules in ("v3", "real"):  # real (docs/real_rules.md) keeps v3's board rules
+    double flag draw); "real" also counts repetitions across drops (docs/real_rules.md A10); "v2" or None turns
+    both off, so '--rules v2' plays exactly the pre-v3 arena."""
+    if rules == "v3":
         return {}
+    if rules == "real":
+        return {"repetition_drop_reset": False}
     if rules in (None, "v2"):
         return {"repetition": False, "double_flag_draw": False}
     raise ValueError(f"unknown rules profile {rules!r}")

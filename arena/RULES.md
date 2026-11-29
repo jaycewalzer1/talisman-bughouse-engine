@@ -40,7 +40,9 @@ Tests: `arena/tests/test_state.py`, `arena/tests/test_sim.py`. This is the spec 
   There are no stalemate draws.
 - **Repetition (FICS style): the third occurrence of the same board position on one board is a draw**
   (`reason="repetition"`, `board` set). The position is that board only: placement, side to move, castling and
-  en passant square; the pocket and the other board are ignored. Any drop on that board resets its count.
+  en passant square; the pocket and the other board are ignored. Any drop on that board resets its count
+  (v3). Under `--rules real` a drop does not reset it: every occurrence since the start counts, as in the OTB laws
+  and the engine (`BughouseState(repetition_drop_reset=False)`, docs/real_rules.md A10).
   `BughouseState(repetition=False)` turns it off. (Engine trees treat repetition differently under tree clocks;
   spec v3 D4.)
 - **Sit-off adjudication** (Simulator `sitoff_ms`; `RULES_V3` uses 5 s): when the seats on turn on both boards
