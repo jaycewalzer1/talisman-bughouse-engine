@@ -230,3 +230,25 @@ def test_gate2_match_takes_the_settings_rl_loop_writes_under_real_rules(tmp_path
         assert "RULES=real" in r.stdout
     else:
         assert r.returncode == 1 and "differ from" in r.stderr and "refused" in r.stderr
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(REPO, ".venv", "bin", "python")), reason="needs the repo's .venv")
+def test_real_net_dirs_record_the_profile_revision_and_refuse_an_older_one(tmp_path):
+    """Review 2026-11-28: "rules": "real" named a profile whose meaning changed (46d089c, no drop reset), so arms
+    played before and after compared as the same. Net dirs now record arena.sim.REAL_RULES_REV; one without it (or
+    with another) is refused, and a v3 net dir records nothing new."""
+    from arena.sim import REAL_RULES_REV
+    gate = Gate(tmp_path)
+    (gate.root / "gate2" / "settings.json").write_text(json.dumps({**SETTINGS, "rules": "real"}) + "\n")
+    r = gate.call(GATE2_RULES="real", DRY_RUN=1)
+    assert r.returncode == 0, r.stderr
+    config = json.loads((gate.net / "config.json").read_text())
+    assert config["settings"]["rules"] == "real" and config["settings"]["rules_rev"] == REAL_RULES_REV == 2
+    old = {**config, "settings": {k: v for k, v in config["settings"].items() if k != "rules_rev"}}
+    (gate.net / "config.json").write_text(json.dumps(old))
+    r = gate.call(GATE2_RULES="real", DRY_RUN=1)
+    assert r.returncode == 1 and "played with other settings" in r.stderr and "refused (never mixed)" in r.stderr
+    v3 = Gate(tmp_path / "v3")
+    (v3.root / "gate2" / "settings.json").write_text(json.dumps(SETTINGS) + "\n")
+    assert v3.call(DRY_RUN=1).returncode == 0
+    assert json.loads((v3.net / "config.json").read_text())["settings"] == SETTINGS

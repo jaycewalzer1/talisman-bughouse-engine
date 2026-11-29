@@ -62,6 +62,10 @@ RULES_V3 = {
 # mutual sit lasts until someone moves or flags), and a ply cap that cannot end a game a flag would not have
 # ended first (real_max_plies). The minimum move time and lag stay: they model latency, not a rule.
 RULES_REAL = {**RULES_V3, "sitoff_ms": None, "sitoff_unadjudicated": 0.0}
+# The revision of what "real" plays (here and arena.state.state_rules), recorded by cluster/gate2_match.sh beside
+# "rules": "real" so arms played under two versions of the profile are never paired, resumed or reused together.
+# 1: a drop reset the repetition count (before 46d089c); 2: it does not. Bump it with any change to "real".
+REAL_RULES_REV = 2
 
 
 def real_max_plies(base_ms: int | None, min_move_ms: int = RULES_V3["min_move_ms"]) -> int:

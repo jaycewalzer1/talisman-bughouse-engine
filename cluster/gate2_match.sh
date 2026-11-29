@@ -25,7 +25,7 @@
 # Settings: GATE2_GAMES (400 per arm, 200 pairs), GATE2_PARTS (4), GATE2_BASE_MS (60000), GATE2_FREE_K (160),
 # GATE2_EQUAL_K (110), GATE2_SEED_BASE (7000), GATE2_OPP_SIT (observed|own_k), GATE2_ARMS ("equal free"),
 # GATE2_RULES (v3, or real: arena.sim.RULES_REAL, docs/real_rules.md; recorded in the settings only when real, so
-# older net dirs compare as before), GATE2_TIME (05:00:00), MAX_TRIES (3), DRY_RUN (1: print the sbatch commands, submit nothing), NO_SUBMIT,
+# older net dirs compare as before; real also records "rules_rev", arena.sim.REAL_RULES_REV), GATE2_TIME (05:00:00), MAX_TRIES (3), DRY_RUN (1: print the sbatch commands, submit nothing), NO_SUBMIT,
 # SBATCH_DEPENDENCY (e.g. afterok:<build job>; sbatch does not read it, so it is passed as --dependency).
 # Spec v8 (docs/custom_engine_spec_v8_exploiters.md 6.4), all off unless asked for:
 #   fairy  arm vs Fairy-Stockfish at equal pace (docs/fairy_equal_pace.md): pool arena/pools/wave2_fairy.json,
@@ -77,37 +77,47 @@ case "$RUN_ROOT/" in "$REPO/runs/"*) ;; *) echo "$RUN_ROOT is not under $REPO/ru
 
 SHA=$( (sha256sum "$ONNX" 2>/dev/null || shasum -a 256 "$ONNX") | cut -c1-64)
 OUT="$RUN_ROOT/gate2/nets/${SHA:0:16}"
+# Under real rules the net dirs also record the profile's revision (arena.sim.REAL_RULES_REV): arms played under an
+# older "real" are refused, never paired or resumed with newer ones. rl-loop's settings.json carries no revision.
+REAL_REV=""
+[ "$GATE2_RULES" = real ] && REAL_REV=$($PY -c 'from arena.sim import REAL_RULES_REV; print(REAL_RULES_REV)')
 SETTINGS=$($PY -c '
 import json, sys
-g, p, b, f, e, s, o, arms, rules = sys.argv[1:]
+g, p, b, f, e, s, o, arms, rules, rev = sys.argv[1:]
 d = {"games": int(g), "parts": int(p), "base_ms": int(b), "free_k": int(f), "equal_k": int(e),
      "seed_base": int(s), "opp_sit": o, "arms": arms.split()}
 if rules != "v3":
     d["rules"] = rules
+if rev:
+    d["rules_rev"] = int(rev)
 print(json.dumps(d, sort_keys=True))' \
-  "$GAMES" "$PARTS" "$BASE_MS" "$FREE_K" "$EQUAL_K" "$SEED_BASE" "$OPP_SIT" "$ARMS" "$GATE2_RULES")
+  "$GAMES" "$PARTS" "$BASE_MS" "$FREE_K" "$EQUAL_K" "$SEED_BASE" "$OPP_SIT" "$ARMS" "$GATE2_RULES" "$REAL_REV")
 # The fairy arm's own settings (spec v8): recorded in config.json "arm_settings" and compared per arm.
 FAIRY_SETTINGS=$($PY -c '
 import json, sys
-g, p, b, s, o, k, t, w, rules = sys.argv[1:]
+g, p, b, s, o, k, t, w, rules, rev = sys.argv[1:]
 d = {"games": int(g), "parts": int(p), "base_ms": int(b), "seed_base": int(s), "opp_sit": o, "k": int(k),
      "threads": int(t), "workers": int(w)}
 if rules != "v3":
     d["rules"] = rules
+if rev:
+    d["rules_rev"] = int(rev)
 print(json.dumps(d, sort_keys=True))' \
-  "$GAMES" "$PARTS" "$BASE_MS" "$SEED_BASE" "$OPP_SIT" "$FAIRY_K" "$FAIRY_THREADS" "$FAIRY_WORKERS" "$GATE2_RULES")
-same_settings() {  # $1: a JSON file holding the settings (or a config.json with "settings"); "arms" is not compared
+  "$GAMES" "$PARTS" "$BASE_MS" "$SEED_BASE" "$OPP_SIT" "$FAIRY_K" "$FAIRY_THREADS" "$FAIRY_WORKERS" "$GATE2_RULES" "$REAL_REV")
+same_settings() {  # $1: a JSON file holding the settings (or a config.json with "settings"); "arms" is not compared,
+  # nor "rules_rev" with $2 = run (rl-loop's settings.json, which has none)
   $PY -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
 a, b = d.get("settings", d), json.loads(sys.argv[2])
-sys.exit(0 if {k: v for k, v in a.items() if k != "arms"} == {k: v for k, v in b.items() if k != "arms"} else 1)' \
-    "$1" "$SETTINGS"
+skip = ("arms", "rules_rev") if sys.argv[3] == "run" else ("arms",)
+sys.exit(0 if {k: v for k, v in a.items() if k not in skip} == {k: v for k, v in b.items() if k not in skip} else 1)' \
+    "$1" "$SETTINGS" "${2:-net}"
 }
 arm_done() {  # $1 arm: merged (<arm>/done, or a v7 net dir that is done with the arm merged)
   [ -e "$OUT/$1/done" ] || { [ -e "$OUT/done" ] && [ -f "$OUT/$1/summary.json" ]; }
 }
-if [ -f "$RUN_ROOT/gate2/settings.json" ] && ! same_settings "$RUN_ROOT/gate2/settings.json"; then
+if [ -f "$RUN_ROOT/gate2/settings.json" ] && ! same_settings "$RUN_ROOT/gate2/settings.json" run; then
   echo "gate2 $LABEL: settings $SETTINGS differ from $RUN_ROOT/gate2/settings.json; refused" >&2; exit 1
 fi
 if [ -f "$OUT/config.json" ] && ! same_settings "$OUT/config.json"; then
@@ -379,7 +389,7 @@ reuse_arm() {  # $1 arm: copy it from a GATE2_REUSE_ROOT run with the same setti
     if ! $PY - "$other/config.json" "$OUT/config.json" "$1" <<'EOF'
 import json, sys
 o, m, arm = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
-keys = ("games", "parts", "base_ms", "seed_base", "opp_sit", "rules") + {"equal": ("equal_k",), "free": ("free_k",)}.get(arm, ())
+keys = ("games", "parts", "base_ms", "seed_base", "opp_sit", "rules", "rules_rev") + {"equal": ("equal_k",), "free": ("free_k",)}.get(arm, ())
 same = (o["sha256"] == m["sha256"] and all(o["settings"].get(k) == m["settings"].get(k) for k in keys)
         and (o.get("arm_settings") or {}).get(arm) == (m.get("arm_settings") or {}).get(arm)
         and {k: v for k, v in o["contender_kw"].get(arm, {}).items() if k != "model"}
