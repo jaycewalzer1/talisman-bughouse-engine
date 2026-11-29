@@ -14,7 +14,8 @@ plus the incumbent's target score (at it1 the baseline it13: the Fairy stop rule
 its games, >= 0.97 stops the Fairy arm), the gain's lower bound d - z SE the promotion needs, the decision and reason (final from stages/gate2.done, else provisional via `python -m hivemind.exploit
 decide` / `hivemind.gate2 decide`; none when they are missing), beats_target (lower 95% bound of the candidate's
 target score > 0.5, held back (False, "headline held") when the candidate's target arm is pace_unfair), pace_unfair (our side's wall over charged outside [0.9, 1.1] in a gate arm or an external
-segment), the self-play learner's score vs the target, and GPU-hours used vs cap per arm and in total (sacct, else
+segment), the gate's rule (rl-loop --gate2-rule: sum, equal_first, sprt) with its numbers (league_pilot_status
+fmt_rule), the self-play learner's score vs the target, and GPU-hours used vs cap per arm and in total (sacct, else
 "n/a off-cluster"), with the GPU-hours per finished iteration (what `cluster/gpu_budget.py --costs-from` reads).
 An exploiter's headline is "beats <target> at equal pace", not general strength.
 """
@@ -171,6 +172,7 @@ def row(arm: str, it: dict) -> dict:
     out["selfplay_learner_score_vs_target"] = learner
     out["decision"] = ({"final": dec.get("final"), "promoted": dec.get("promoted"), "reason": dec.get("reason")}
                        if dec else None)
+    out["gate_rule"] = g.get("rule")
     return out
 
 
@@ -270,6 +272,8 @@ def format_text(p: dict) -> str:
             if r.get("headline_held"):
                 out.append(f"       headline held: {r['headline_held']}")
             out.append(f"       decision {d}")
+            if r.get("gate_rule") and (dec or r["gate_rule"].get("name") != "sum"):
+                out.append(f"       gate {lps.fmt_rule(r['gate_rule'])}")
         if a["arm"] == "fairy" and a.get("fairy_stop") is not None:
             out.append(f"  Fairy stop rule (baseline Wilson lower bound {f3(a.get('fairy_stop_lower'))} >= {FAIRY_STOP_LOWER}): "
                        f"{'STOP the arm (gpu_budget.py --fairy-stop)' if a['fairy_stop'] else 'continue'}")

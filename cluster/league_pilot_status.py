@@ -16,6 +16,9 @@ Per iteration (RUN_ROOT/runs/rl-itN/stages):
              RUN_ROOT/gate2/nets/<sha16>/<arm>/summary.json (score with its range, pairs, turns ahead); the decision
              from stages/gate2.done, else a provisional one from `python -m hivemind.gate2 decide` (the wave2-hivemind
              env) once both networks have pairs
+  gate rule  rl-loop --gate2-rule (sum, the default; equal_first; sprt) and its numbers: sum's d_equal + d_free,
+             equal_first's d - z SE vs the least gain, sprt's LLR vs its bounds and decision, and how the free arm
+             counted (gate2.done's "rule", else the provisional decision's, which gets the run's rule flags)
 Exploit runs (docs/custom_engine_spec_v8_exploiters.md 7.2; rl-loop --exploit it13|fairy in launch_settings.txt):
   self-play  segments of kind "exploit": the learner's W-D-L vs the target, k, and for external (Fairy) segments the
              telemetry (wall_s, Fairy nps, wall over charged per side; the learner's outside [0.9, 1.1] is pace_unfair)
@@ -46,6 +49,10 @@ ARMS = ("equal", "free")
 EXPLOIT_ARMS = ("equal", "fairy", "free")
 EXPLOIT_TARGET_ARM = {"it13": "equal", "fairy": "fairy"}
 PACE_BAND = (0.9, 1.1)
+# rl-loop's --gate2-rule flags and the decide flags they become (fork hivemind.gate2 / hivemind.exploit decide).
+RULE_FLAGS = (("--gate2-rule", "--rule"), ("--gate2-min-gain", "--min-gain"), ("--gate2-promote-z", "--promote-z"),
+              ("--gate2-sprt-elo0", "--elo0"), ("--gate2-sprt-elo1", "--elo1"), ("--gate2-sprt-alpha", "--alpha"),
+              ("--gate2-sprt-beta", "--beta"))
 
 
 def read_json(path: str):
@@ -238,14 +245,73 @@ def net_status(root: str, sha16: str | None, exploit: bool = False) -> dict | No
     return out
 
 
-def provisional_decision(cand: str, inc: str) -> dict | None:
-    """hivemind.gate2 decide on the two net dirs (the wave2-hivemind env), or None when it cannot run."""
+def rule_flags(st: dict, exploit: bool = False) -> list[str]:
+    """The decide flags of the run's --gate2-rule (launch_settings.txt's wave2_extra); [] for the default sum, so a
+    sum run's provisional decision is called as before. The exploiter gate takes only the sprt flags (its own
+    --min-gain / --promote-z are the --exploit-* ones, gate_flags)."""
+    extra = (st.get("wave2_extra") or "").split()
+    value = {flag: extra[extra.index(flag) + 1] for flag, _ in RULE_FLAGS if flag in extra[:-1]}
+    if value.get("--gate2-rule", "sum") == "sum":
+        return []
+    out = []
+    for flag, opt in RULE_FLAGS:
+        if flag in value and not (exploit and flag in ("--gate2-min-gain", "--gate2-promote-z")):
+            out += [opt, value[flag]]
+    return out
+
+
+def rule_name(st: dict) -> str:
+    extra = (st.get("wave2_extra") or "").split()
+    return extra[extra.index("--gate2-rule") + 1] if "--gate2-rule" in extra[:-1] else "sum"
+
+
+def gate_rule(decision: dict | None, name: str, exploit: dict | None = None) -> dict:
+    """The rule a gate used and its numbers: gate2.done's (or a provisional decision's) "rule" for equal_first and
+    sprt; for sum (no "rule" key), the d sum of the arms; for the exploiter gate, its sprt or its d - z SE."""
+    if isinstance(exploit, dict) and exploit:
+        t = exploit.get("target") or {}
+        if exploit.get("rule") == "sprt" and isinstance(t.get("sprt"), dict):
+            return {"name": "sprt", **t["sprt"], "missing": t.get("missing")}
+        return {"name": "sum", "exploit": True, "d_low": t.get("d_low"), "promote_z": t.get("promote_z"),
+                "min_gain": exploit.get("min_gain"), "significant": t.get("significant")}
+    if isinstance(decision, dict) and isinstance(decision.get("rule"), dict):
+        return decision["rule"]
+    out = {"name": name}
+    arms = (decision or {}).get("arms") or {}
+    if name == "sum" and arms and all(isinstance(a, dict) and a.get("d") is not None for a in arms.values()):
+        out["d_sum"] = round(sum(a["d"] for a in arms.values()), 6)
+    return out
+
+
+def fmt_rule(r: dict | None) -> str:
+    """One line of a gate rule and its numbers."""
+    if not r:
+        return "rule -"
+    name = r.get("name")
+    if name == "equal_first":
+        return (f"rule equal_first: equal d - {r.get('promote_z', 0):g} SE {f3(r.get('equal_d_low'))} vs least gain "
+                f"{f3(r.get('min_gain'))} -> {'gain' if r.get('equal_gain') else 'no gain'}; free {r.get('free', '-')}")
+    if name == "sprt":
+        return (f"rule sprt [{f3(r.get('elo0'))}, {f3(r.get('elo1'))}] alpha {f3(r.get('alpha'))} beta "
+                f"{f3(r.get('beta'))}: LLR {f3(r.get('llr'))} in ({f3(r.get('lower'))}, {f3(r.get('upper'))}) over "
+                f"{r.get('pairs', '-')} pairs -> {r.get('decision', '-')}"
+                + (f"; free {r['free']}" if r.get("free") else "")
+                + (f"; no pairs: {', '.join(r['missing'])}" if r.get("missing") else ""))
+    if r.get("exploit"):
+        return (f"rule sum (exploiter gate): d - {f3(r.get('promote_z'))} SE {f3(r.get('d_low'))} vs least gain "
+                f"{f3(r.get('min_gain'))} -> {'significant' if r.get('significant') else 'not significant'}")
+    return f"rule {name}: d_equal + d_free {f3(r.get('d_sum'))} >= 0" if "d_sum" in r else f"rule {name}"
+
+
+def provisional_decision(cand: str, inc: str, flags: list | None = None) -> dict | None:
+    """hivemind.gate2 decide on the two net dirs (the wave2-hivemind env), or None when it cannot run; `flags` are
+    the run's rule flags (rule_flags)."""
     py = os.path.join(W2, ".venv", "bin", "python")
     if not os.path.exists(py):
         return None
     try:
-        r = subprocess.run([py, "-m", "hivemind.gate2", "decide", cand, inc], cwd=W2, capture_output=True,
-                           text=True, timeout=60)
+        r = subprocess.run([py, "-m", "hivemind.gate2", "decide", cand, inc, *(flags or [])], cwd=W2,
+                           capture_output=True, text=True, timeout=60)
         return json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -285,7 +351,7 @@ def provisional_exploit(cand: str, inc: str, target: str, floor_match: str | Non
 
 
 def iteration(root: str, it_dir: str, decide: bool = True, exploit: str | None = None,
-              flags: list | None = None) -> dict:
+              flags: list | None = None, rules: tuple = ("sum", [])) -> dict:
     stages = os.path.join(it_dir, "stages")
     n = int(re.sub(r"\D", "", os.path.basename(it_dir)) or 0)
     present = sorted(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(stages, "*.done")))
@@ -327,7 +393,8 @@ def iteration(root: str, it_dir: str, decide: bool = True, exploit: str | None =
             cd, idir = (os.path.join(root, "gate2", "nets", s) for s in (cand16, inc16))
             arm = EXPLOIT_TARGET_ARM.get(exploit, "equal")
             if os.path.exists(os.path.join(cd, arm, "pairs.tsv")) and os.path.exists(os.path.join(idir, arm, "pairs.tsv")):
-                d = provisional_exploit(cd, idir, exploit, floor_path if fl is not None else None, flags)
+                d = provisional_exploit(cd, idir, exploit, floor_path if fl is not None else None,
+                                        (flags or []) + rules[1])
                 if d:
                     out["gate2"]["decision"] = {"final": False, "promoted": d.get("promoted"),
                                                 "reason": d.get("reason"), "arms": d.get("arms")}
@@ -336,17 +403,23 @@ def iteration(root: str, it_dir: str, decide: bool = True, exploit: str | None =
         if isinstance(g2, dict):
             out["gate2"]["decision"] = {"final": True, "promoted": g2.get("promoted"), "reason": g2.get("reason"),
                                         "arms": g2.get("arms")}
+        out["gate2"]["rule"] = gate_rule(None, rules[0], out["gate2"].get("exploit"))
         return out
+    numbers = g2
     if isinstance(g2, dict):
         out["gate2"]["decision"] = {"final": True, "promoted": g2.get("promoted"), "reason": g2.get("reason"),
                                     "arms": g2.get("arms")}
     elif decide and cand16 and inc16:
         cd, idir = (os.path.join(root, "gate2", "nets", s) for s in (cand16, inc16))
         if glob.glob(os.path.join(cd, "*", "pairs.tsv")) and glob.glob(os.path.join(idir, "*", "pairs.tsv")):
-            d = provisional_decision(cd, idir)
+            d = provisional_decision(cd, idir, rules[1])
             if d:
+                numbers = d
                 out["gate2"]["decision"] = {"final": False, "promoted": d.get("promoted"), "reason": d.get("reason"),
                                             "arms": d.get("arms")}
+    # gate2.done's settings name the rule it ran under; else the run's flags
+    name = (((g2.get("settings") or {}).get("rule") if isinstance(g2, dict) else None) or rules[0])
+    out["gate2"]["rule"] = gate_rule(numbers, name)
     return out
 
 
@@ -428,7 +501,9 @@ def status(root: str, decide: bool = True) -> dict:
     exploit = exploit_target(st, root)
     out = {"run": run, "root": root, "exists": os.path.isdir(root), "settings": st, "pilot_jobs": jobs,
            "stopped": os.path.exists(os.path.join(root, "STOP_WORKERS")),
-           "iterations": [iteration(root, d, decide, exploit, gate_flags(st)) for d in its if os.path.isdir(d)], "gpu_hours": gh}
+           "iterations": [iteration(root, d, decide, exploit, gate_flags(st),
+                                    (rule_name(st), rule_flags(st, bool(exploit))))
+                          for d in its if os.path.isdir(d)], "gpu_hours": gh, "gate_rule": rule_name(st)}
     if exploit:
         out["exploit_target"] = exploit
     return out
@@ -534,6 +609,8 @@ def format_text(st: dict) -> str:
                              f"{' DROP' if a.get('drop') else ''}" for arm, a in arms.items())
             out.append(f"  gate2 decision ({'final' if dec['final'] else 'provisional'}): promoted "
                        f"{dec.get('promoted')}: {dec.get('reason')}" + (f" [{each}]" if each else ""))
+        if g.get("rule") and (dec or g.get("rule", {}).get("name") != "sum"):
+            out.append(f"  gate2 {fmt_rule(g['rule'])}")
     return "\n".join(out)
 
 
