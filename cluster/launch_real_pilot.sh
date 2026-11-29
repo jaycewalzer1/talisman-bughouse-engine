@@ -70,6 +70,18 @@ for a in $EXTRA; do
       echo "refused: EXTRA sets ${a%%=*}; the real pilot fixes the rules (--real-rules, GATE2_RULE, --gate2-game-rules real)" >&2
       exit 1 ;;
   esac
+  # rl-loop's argparse also takes an unambiguous abbreviation (--sitoff 5000, --sit-gat true): a prefix of one of
+  # those flags is refused as well (--gate2 itself is a flag of its own; rl-loop refuses what is left, wave2.from_args)
+  w="${a%%=*}"
+  case "$w" in --gate2|--) ;; --*)
+    for f in --hybrid --sit-gate --durative-tree --sit-plane --sitoff-ms --flag-loss --blockable-check-not-mate \
+             --fifty-move-draw --gate2-rule --gate2-game-rules; do
+      if [[ "$f" == "$w"* ]]; then
+        echo "refused: EXTRA sets $w (argparse reads it as $f); the real pilot fixes the rules (--real-rules, GATE2_RULE, --gate2-game-rules real)" >&2
+        exit 1
+      fi
+    done ;;
+  esac
 done
 RUNS_DIR="${FULL_RUNS:-runs/full}"   # FULL_RUNS only for dry runs (as launch_full_run.sh)
 NEED=d5802ee8f962f33bd211be499b1b9b9e5010ec57   # raw-policy opening sample fix (hybrid1 it3 seg04 crash)

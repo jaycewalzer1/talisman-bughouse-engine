@@ -174,6 +174,10 @@ def test_sprt_and_extra(pilot):
     ({"EXTRA": "--fifty-move-draw=true"}, "EXTRA sets --fifty-move-draw"),
     ({"EXTRA": "--gate2-game-rules v3"}, "EXTRA sets --gate2-game-rules"),
     ({"EXTRA": "--gate2-rule sum"}, "EXTRA sets --gate2-rule"),
+    # review 2026-11-28: abbreviations argparse resolves
+    ({"EXTRA": "--sitoff 5000"}, "EXTRA sets --sitoff (argparse reads it as --sitoff-ms)"),
+    ({"EXTRA": "--sit-gat true"}, "EXTRA sets --sit-gat (argparse reads it as --sit-gate)"),
+    ({"EXTRA": "--gate2-game=v3"}, "EXTRA sets --gate2-game (argparse reads it as --gate2-game-rules)"),
 ])
 def test_rules_the_pilot_fixes_are_refused(pilot, settings, message):
     r = pilot.launch(DRY_RUN=1, **settings)
