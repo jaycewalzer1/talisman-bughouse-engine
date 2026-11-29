@@ -880,3 +880,93 @@ files left under `runs/`.
   (X1's note); left as is.
 * As before: the 4-worker `SearchBalanceSelfPlay` failure, the 8 bsdtar failures and the search-balance end-to-end
   test (older than this round).
+
+## 14. Real rules round
+
+The integration check of the round after the rules audit (`docs/real_rules.md`, `5a76a62`): five work packages
+committed locally, then one integration fix. Engine: `talisman/wave2` at `7e4c083`; `cluster/wave2_engine.ref` =
+`7e4c0831947ba3ac565c832ce0d1c19b43e69917` = fork HEAD. Main repo: `custom-engine` at the section-14 commit on top of
+`8930729`. Nothing was pushed (`fork/talisman/wave2` is still `4657cd6`, 4 commits behind) and nothing ran on PACE.
+
+### 14.1 What each work package built
+
+| WP | Commits | What |
+|---|---|---|
+| gate | fork `3127ea8`; main `014a9fe`, pin `accad72` | rl-loop `--gate2-rule {sum,equal_first,sprt}` (default sum: today's path, parity-tested against `4657cd6`) and `hivemind.gate2 decide --rule`. equal_first: the equal arm must be complete, not drop, and gain (d - z SE >= `--gate2-min-gain`); the free arm can only block. sprt: exact-LLR SPRT on the equal arm's paired values (9 outcomes), elo0 0 / elo1 10, alpha = beta = 0.05, only accept promotes. NEW-2: an arm merged with 0 pairs is named (`candidate_pairs`, `incumbent_pairs`, `missing`, `unmerged`) under the new rules; under sum it is unchanged. Status scripts print a `gate2 rule ...` line; real_rules.md "Promotion gate" |
+| pilot | fork `7c721df`, `ba6a48b`, `7e4c083`; main `33fdcc3`, pins `fe069fb`, `d358365`, `c58889e` | `cluster/launch_real_pilot.sh` (RUN real1, WIDE=1, 2 iterations, 100 GPU-h): `--real-rules --pace --gate2 --gate2-rule equal_first --gate2-game-rules real`, incumbent it13 widened. rl-loop `--gate2-game-rules {v3,real}` puts `"rules": "real"` in gate2/settings.json and passes GATE2_RULES=real to the gate. The pin must contain `7e4c083` (the FiftyMoveDraw test's ctest fix, PACE build 16313766), checked by the launcher. Local smoke `runs/smoke_real/real1b`: it1 promoted (equal d +0.000 over 2 pairs), it2 not ("drop in equal [equal_first]", d -0.500) |
+| owed | main `d141adc`, `a25120a`, `a8881bc` | NEW-1: the recorder keeps the sitter's move at an unchanged position (the pass-to-move transition), record=True only. test_decide_full_run's fake `git` never moves the real fork checkout. full_run_watchdog.sh gates on the gate2 equal arm when `stages/gate2.done` has one, else vs_it13 as before |
+| exploit | main `70b2be9` | `REAL_RULES=1` on launch_exploit_pilot.sh / launch_exploit_scale.sh: runs xit13r, xfairyr (scale NEW=1: xit13r2, xfairyr2), `--real-rules` per arm, GATE2_RULES=real FAIRY_RULES=real to every gate call and the chain jobs' environment, no GATE2_REUSE_ROOT (league1's equal arm is v3), it13 cap 44, league arm refused, flags that put back a non-real rule refused |
+| docs | main `00f941e` | `docs/training_runs.md`: every run's config / results / logs / write-up, the rules each played under, headline numbers with sources, 13 documentation gaps |
+
+Also in the window, not from the five: main `46d089c` (under real rules a drop no longer resets the repetition count;
+v3 keeps the reset).
+
+### 14.2 Integration fix
+
+| Fix | Where | Why |
+|---|---|---|
+| `REAL_RULES=1` arms get `--gate2-game-rules real` | `cluster/launch_exploit_pilot.sh`, `tests/cluster/test_exploit_pilot.py`, spec v8 12.3 (`8930729`) | exploit and pilot worked in parallel: exploit's launcher passed only `--real-rules` and relied on rl-loop reading the inherited GATE2_RULES, but the fork fix that landed (`ba6a48b`) is a flag. With GATE2_RULES=real in the job's environment and no flag, `gate2_call` hands GATE2_RULES=real to gate2_match.sh (`{**os.environ, ...}`) while settings.json has no `"rules"`: every poll would be refused and nothing promoted. The preflight grep for the string GATE2_RULES in the pin's rl_loop.py matched `ba6a48b`'s gate2_call line, so the refusal had cleared without the gap closing. The preflight now needs `--gate2-game-rules` in the pin's rl_loop.py |
+| stale `runs/.league_pilot_dry.jKzxCj` | moved to the Trash | a league-pilot dry-run scratch dir from 20:26 (no process running) that failed the two "no dry-run scratch dirs left" assertions (test_exploit_pilot, test_league_pilot) |
+
+Checked, no change needed: the pin equals the fork HEAD, so test_launch_switch's 11 tests run again (they skipped or
+errored while the fork was off the pin, owed's report); the watchdog reads `gate2.done`'s candidate equal arm, which the
+gate WP's rule block only adds keys beside.
+
+### 14.3 Build and suites (all under `nice -n 10`, load 6-10)
+
+| Check | Result |
+|---|---|
+| `cmake --build build-x8 -j4` at `7e4c083` | no work to do (already built at the pin) |
+| C++ `build-x8/tests/hivemind_tests` (full) | 665 tests: 663 passed, 1 skipped (`MateRaceTest.MeasureFrozenRaceOnTheGame`), 1 failed (`SearchBalanceSelfPlay.StateDumpDoesNotChangeTheRunAndReanalyseReproducesIt`, known), 66 s |
+| Fork Python `uv run --offline pytest -q tests` (`7e4c083`) | 492 tests: 484 passed, 8 failed, 367 s: the 8 known bsdtar `--compare` (6 `tests/data/test_archive.py`, 2 `tests/test_cli_rl_loop.py`); `test_a_challenger_plan_runs_end_to_end` passed |
+| Main `arena/tests tests/cluster` (`8930729`) | 685 passed, 1 skipped, 0 failed, 187 s |
+| After the fix, before the full run: `test_exploit_pilot.py` + `test_exploit_scale.py` | 49 passed |
+
+### 14.4 Dry runs (this Mac, real checkout and pin; no squeue, so gate2_match.sh merges only)
+
+`DRY_RUN=1 BUILD=1 bash cluster/launch_real_pilot.sh`: exit 0, nothing left under `runs/`.
+
+```
+DRY_RUN sbatch --parsable -A paceship-bughouse -q inferno -N1 -n6 --mem=64G --gres=gpu:rtx_6000:1 -t 4:00:00 -J lb_real1 -o lb_real1_%j.log --wrap cd <repo> && CMAKE_BUILD_PARALLEL_LEVEL=2 bash cluster/build.sh && bash -c '. cluster/env.sh && bash cluster/build_sp1.sh'
+DRY_RUN env MAX_ITER=2 RUN=real1 RUNS_DIR=runs/full WIDE=1 ITERS=2 GAMES_PER_ITER=10000 WAVE2_EXTRA=--real-rules --pace --gate2 --gate2-rule equal_first --gate2-game-rules real WORKERS=3 SEGMENT_GAMES=500 sbatch --parsable -J full_real1 --dependency=singleton cluster/wave2_iterate.sbatch   (x2, afterok on the build via the shim)
+DRY_RUN sbatch --parsable cluster/full_run_watchdog.sh
+gate2 incumbent: GATE2_RULES=real bash cluster/gate2_match.sh <scratch>/real1 incumbent .../twin-s-clock-wide.onnx (net dir 42588f4cb00831ef, after the build)
+```
+
+`REAL_RULES=1 DRY_RUN=1 bash cluster/launch_exploit_pilot.sh` (BUILD=0): exit 1, refused at preflight because this
+Mac's `build-sp1` / `build-ninja` list no `--sit-plane` / `--fifty-move-draw` (built before `4657cd6`); it prints the
+hand build line `sbatch ... -J lb_xit13r --wrap "... build.sh && ... build_sp1.sh"`. The gate-rules check passes.
+
+`REAL_RULES=1 DRY_RUN=1 BUILD=1 BUILD_ID=4242 bash cluster/launch_exploit_pilot.sh`: exit 0, caps 44 + 42 = 86,
+nothing left under `runs/`.
+
+```
+DRY_RUN sbatch --parsable -A paceship-bughouse -q inferno -N1 -n6 --mem=16G --gres=gpu:rtx_6000:1 -t 0:30:00 -J fb_xfairyr -o fb_xfairyr_%j.log --wrap cd <repo> && FAIRY_NO_FETCH=1 bash cluster/build_fairy.sh
+DRY_RUN env MAX_ITER=2 RUN=xit13r RUNS_DIR=runs/full WIDE=0 ITERS=2 GAMES_PER_ITER=4000 WAVE2_EXTRA=--real-rules --gate2-game-rules real --exploit it13 --gate2 --gate2-games 400 --gate2-min-pairs 150 WORKERS=2 SEGMENT_GAMES=500 sbatch --parsable -J full_xit13r --dependency=singleton cluster/wave2_iterate.sbatch   (x2, afterok:4242)
+DRY_RUN env MAX_ITER=2 RUN=xfairyr RUNS_DIR=runs/full WIDE=0 ITERS=2 GAMES_PER_ITER=200 WAVE2_EXTRA=--real-rules --gate2-game-rules real --exploit fairy --gate2 --gate2-games 200 --gate2-parts 2 --gate2-min-pairs 75 WORKERS=2 SEGMENT_GAMES=40 sbatch --parsable -J full_xfairyr --dependency=singleton cluster/wave2_iterate.sbatch   (x2, afterok:4242:<fb>)
+DRY_RUN sbatch --parsable cluster/full_run_watchdog.sh   (one per arm)
+gate2 incumbent: GATE2_GAMES=400 GATE2_PARTS=4 GATE2_ARMS=equal DRY_RUN=1 SBATCH_DEPENDENCY=afterok:4242 GATE2_RULES=real bash cluster/gate2_match.sh <scratch>/xit13r incumbent .../twin-s-clock-it13.onnx
+gate2 incumbent: GATE2_GAMES=200 GATE2_PARTS=2 GATE2_ARMS=fairy DRY_RUN=1 SBATCH_DEPENDENCY=afterok:4242:<fb> GATE2_RULES=real bash cluster/gate2_match.sh <scratch>/xfairyr incumbent .../twin-s-clock-it13.onnx
+```
+
+Both chains' environment: `GATE2_RULES=real FAIRY_RULES=real`.
+
+### 14.5 Not done or still open
+
+* Nothing pushed. Before any PACE launch: push `talisman/wave2` (`7e4c083`) and `custom-engine`; PACE's build fetches
+  the pin from GitHub.
+* No real-rules exploiter smoke ran end to end on the Mac: the 14.2 fix is checked by the launcher tests and the dry
+  run, and the rl-loop side by the pilot's `real1b` smoke (`--gate2-game-rules real` with gate2, not with
+  `--exploit`). The first PACE poll of xit13r's gate is the first real check of the exploit gate under real rules.
+* Under the default sum rule NEW-2 stays: an incumbent arm merged with 0 pairs makes every later candidate
+  "incomplete". Nothing replays a 0-pair arm; move `<net>/<arm>` aside by hand.
+* SPRT defaults (elo1 10, alpha = beta 0.05) are the gate WP's choice; at 200 pairs most candidates will end
+  "continue", i.e. not promoted.
+* Real-rules self-play speed (durative tree, pace, wide) and the exploiter costs under real rules are unmeasured; the
+  caps (100; 44 + 42) and the watchdogs are the only guard. Slurm's `--export=ALL` default on PACE (which carries
+  GATE2_RULES / FAIRY_RULES / GATE2_REUSE_ROOT to the jobs) is not checked.
+* No real-rules league arm (launch_league_pilot.sh has no switch). The scale launcher still prices league1's share.
+* `docs/training_runs.md` 3.10 / 3.11 still describe the real-rules pilots in general terms; add real1, xit13r,
+  xfairyr and their status commands. The false "equal clock" wording in `docs/wave2_tests.md` line 4 and
+  `cluster/launch_checks.sh` line 188 is not fixed.
+* The 4-worker `SearchBalanceSelfPlay` failure and the 8 bsdtar failures are older than this round.
