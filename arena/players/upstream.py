@@ -1053,6 +1053,7 @@ class Wave2TeamController(UpstreamTeamController):
         self.records_dropped = 0
         self.record_errors = 0
         self._record_key: tuple[str, str] | None = None
+        self._record_passed: set[str] = set()  # boards the last kept search passed on
         # Pace telemetry (ARENA_PACE_TELEMETRY): written once, when the first seat closes.
         self._pace_reported = False
         self.pass_cap_k = int(pass_cap_k)
@@ -1160,7 +1161,7 @@ class Wave2TeamController(UpstreamTeamController):
         if tp is None:
             out = super()._search(seat, obs, budget, opts)
             if self.record:
-                self._record_search(obs, out[0])
+                self._record_search(seat, obs, out[0])
             return out
         look = self.process.search_clock(obs.fens["A"], obs.fens["B"], team=self.team, nodes=tp.QUICK_LOOK_NODES,
                                          **opts)
@@ -1181,11 +1182,15 @@ class Wave2TeamController(UpstreamTeamController):
         looked = look.nodes if look.nodes > 0 else tp.QUICK_LOOK_NODES
         return res, tp.QUICK_LOOK_NODES + main, looked + (res.nodes if res.nodes > 0 else main)
 
-    def _record_search(self, obs: Observation, res: SearchResult) -> None:
+    def _record_search(self, seat: str, obs: Observation, res: SearchResult) -> None:
         """Spec v8 6.2: keep this main search's record, numbered by the game's ply, unless it re-looks at the
-        position of the last kept one (a sitting seat searching again) or found no root; else drop it."""
+        position of the last kept one (a sitting seat searching again) or found no root; else drop it. The search
+        where a seat that passed there stops sitting and moves is kept (the pass->move transition, audit
+        2026-11-17 #12: the decisive sample)."""
         key = (obs.fens["A"], obs.fens["B"])
-        if res.no_root or key == self._record_key:
+        board = BOARD_OF[seat]
+        transition = key == self._record_key and board in self._record_passed and res.move_for(board) is not None
+        if res.no_root or (key == self._record_key and not transition):
             self.process.record("drop")
             self.records_dropped += 1
             return
@@ -1195,6 +1200,7 @@ class Wave2TeamController(UpstreamTeamController):
             _LOG.warning("record keep failed for %s: %s", self.team, lines)
             return
         self._record_key = key
+        self._record_passed = {b for b in ("A", "B") if res.move_for(b) is None}
         self.records_kept += 1
 
     def finish_record(self, outcome: int, end: str, path: str, decisions: int | None = None) -> dict:
@@ -1208,6 +1214,7 @@ class Wave2TeamController(UpstreamTeamController):
         tail = f" {int(decisions)}" if decisions is not None else ""
         self.process.record(f"game {outcome} {end}{tail}")
         self._record_key = None
+        self._record_passed = set()
         if end == "discard":
             return {"records": 0, "path": None}
         lines = self.process.record(f"save {path}")

@@ -180,3 +180,35 @@ def test_real_engine_records_a_chunk_the_trainer_reads(tmp_path):
             p.close()
     assert out["records"] == 2 and os.path.getsize(tmp_path / "real.dst") > 0
     assert ctl.records_kept == 2 and ctl.record_errors == 0
+
+
+class SitThenMoveProcess(RecordingProcess):
+    """Passes on board A for the first ``sits`` searches of a position, then moves (a sitter that stops sitting)."""
+
+    def __init__(self, sits=1):
+        super().__init__()
+        self.sits, self.seen = sits, {}
+
+    def search_clock(self, fen_a, fen_b, *, team, nodes, **kw):
+        n = self.seen[fen_a] = self.seen.get(fen_a, 0) + 1
+        self.pass_on = {fen_a} if n <= self.sits else set()
+        return super().search_clock(fen_a, fen_b, team=team, nodes=nodes, **kw)
+
+
+def test_the_sitters_move_at_an_unchanged_position_is_kept():
+    """Audit 2026-11-17 #12 again: after a kept pass, the search at the same position where the seat stops sitting
+    and moves is the decisive sample; it is kept (the pass->move transition), the re-looks that still pass dropped."""
+    proc = SitThenMoveProcess(sits=3)
+    ctl = _ctl(proc)
+    a = ctl.player("A_white")
+    kinds = []
+    for _ in range(4):
+        kinds.append(a.decide(_obs(ply=5)).kind)  # a cached pass is not served again: each wake searches
+    assert kinds == ["wait", "wait", "wait", "move"]
+    recs = [r[1] for r in proc.records if r[0] == "record"]
+    assert recs == ["keep 5", "drop", "drop", "keep 5"]
+    t = ctl.telemetry()
+    assert (t["records_kept"], t["records_dropped"]) == (2, 2)
+    ctl._cache = None
+    a.decide(_obs(ply=5))  # once it moved, another search of the same position is a re-look again
+    assert [r[1] for r in proc.records if r[0] == "record"][4:] == ["drop"]
