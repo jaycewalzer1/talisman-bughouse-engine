@@ -118,13 +118,32 @@ WAVE2_FLAGS.update(WAVE2_HYBRID_FLAGS)
 # Sent only when not the engine default, like the wave 2c flags.
 WAVE2_REAL_RULES_FLAGS = {"sit_plane": ("SitPlane", "lead"), "fifty_move_draw": ("FiftyMoveDraw", True)}
 WAVE2_FLAGS.update(WAVE2_REAL_RULES_FLAGS)
+# Search options (docs/strength_plan_2026-11-28.md ranks 4, 11 and 12), at the engine's defaults: cPUCT init and base,
+# the dynamic FPU and its reduction, policy temperature and the Gumbel root (both older options), variance-scaled
+# cPUCT, enhanced checks and root epsilon-greedy (all three off). Sent only when not the engine default, like the
+# wave 2c flags, so a row without them sends what it sent before; a row that sets one checks at start-up that the
+# binary advertises it.
+WAVE2_SEARCH_FLAGS = {"cpuct_init_permille": ("CPUCTInitPermille", 3000), "cpuct_base": ("CPUCTBase", 19652),
+                      "fpu_reduction_permille": ("FPUReductionPermille", 1000), "dynamic_fpu": ("DynamicFPU", True),
+                      "policy_temperature_permille": ("PolicyTemperaturePermille", 1000),
+                      "gumbel_root_search": ("GumbelRootSearch", False),
+                      "variance_scaled_cpuct": ("VarianceScaledCpuct", False),
+                      "enhanced_checks_permille": ("EnhancedChecksPermille", 0),
+                      "root_epsilon_greedy_permille": ("RootEpsilonGreedyPermille", 0)}
+WAVE2_FLAGS.update(WAVE2_SEARCH_FLAGS)
+# The ones added with them (CPUCTInitPermille, PolicyTemperaturePermille and GumbelRootSearch are older than wave 2).
+SEARCH_UCI_OPTIONS = frozenset({"CPUCTBase", "FPUReductionPermille", "DynamicFPU", "VarianceScaledCpuct",
+                                "EnhancedChecksPermille", "RootEpsilonGreedyPermille"})
 # Combo flags and their values (the engine's combo options; probe and priced are specified, not built).
 WAVE2_COMBO_VALUES = {"HybridMode": ("off", "gate"), "HybridEventLands": ("all", "sit", "none"),
                       "SitPlane": ("lead", "always")}
 # Integer flags and their ranges (the engine's spin limits); every other flag is a check (true/false).
 WAVE2_INT_RANGES = {"PassCapK": (1, 64), "TeamTreeReuseToleranceMs": (0, 5000), "JointPlanFreePermille": (0, 1000),
                     "PlanCarryPermille": (0, 1000), "HybridMaxWaitMs": (0, 10000), "HybridMinClockMs": (0, 600000),
-                    "HybridMarginPermille": (0, 1000), "HybridPassPriorPermille": (0, 1000)}
+                    "HybridMarginPermille": (0, 1000), "HybridPassPriorPermille": (0, 1000),
+                    "CPUCTInitPermille": (1, 10000), "CPUCTBase": (1, 1000000000), "FPUReductionPermille": (0, 10000),
+                    "PolicyTemperaturePermille": (100, 10000), "EnhancedChecksPermille": (0, 1000),
+                    "RootEpsilonGreedyPermille": (0, 1000)}
 HYBRID_UCI_OPTIONS = frozenset({*(uci for uci, _ in WAVE2_HYBRID_FLAGS.values()), "Hybrid"})
 # Player-option presets, expanded in Python (no preset option is sent, so option order never matters): "continuity"
 # true/false sets the switches it names that the row does not set itself: the three wave 2c fixes and the two
@@ -321,6 +340,10 @@ class UpstreamHivemindProcess(HivemindProcess):
         if missing:  # a pre-2d binary would ignore them: the row would be nodur under another name (spec v6)
             self.close()
             raise RuntimeError(f"{self.binary} does not advertise {missing}: build the wave 2d (hybrid) engine")
+        missing = sorted(k for k in self.extra_options if k in SEARCH_UCI_OPTIONS and k not in advertised)
+        if missing:  # an older binary would ignore them: the row would measure the default search
+            self.close()
+            raise RuntimeError(f"{self.binary} does not advertise {missing}: build the strength-plan search engine")
         if "RecordSearches" in self.extra_options and "RecordSearches" not in advertised:
             self.close()  # a pre-v8 binary would ignore it and record nothing
             raise RuntimeError(f"{self.binary} does not advertise RecordSearches: build the spec v8 engine")
@@ -720,7 +743,7 @@ def wave2_flag_options(**overrides) -> dict:
     if out["HybridMode"] == "off" and any(out[u] != d for u, d in list(WAVE2_HYBRID_FLAGS.values())[1:]):
         raise ValueError("a hybrid knob needs hybrid_mode gate")
     for uci, default in (*WAVE2_CONTINUITY_FLAGS.values(), *WAVE2_HYBRID_FLAGS.values(),
-                         *WAVE2_REAL_RULES_FLAGS.values()):
+                         *WAVE2_REAL_RULES_FLAGS.values(), *WAVE2_SEARCH_FLAGS.values()):
         if out[uci] == default and type(out[uci]) is type(default):
             del out[uci]
     return out
