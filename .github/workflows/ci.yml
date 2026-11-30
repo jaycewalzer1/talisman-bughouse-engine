@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [master, "ci/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  python:
+    name: Arena tests (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      # Submodules (third_party/hivemind, Fairy-Stockfish) are not checked out: the arena tests do not
+      # import them. The two Hivemind engine tests skip themselves when the compiled engine binary and
+      # ONNX model are missing (hivemind_available()); building the engine needs ONNX Runtime and the
+      # network weights, which CI does not have.
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.13
+      - run: uv sync --locked --python 3.13
+      - run: uv run pytest -q -rs
+
+  viewer:
+    name: Viewer (typecheck, build, lint)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: viewer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build  # tsc -b && vite build
+      - run: npm run lint
