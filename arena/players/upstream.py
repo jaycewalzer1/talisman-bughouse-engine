@@ -129,7 +129,9 @@ WAVE2_SEARCH_FLAGS = {"cpuct_init_permille": ("CPUCTInitPermille", 3000), "cpuct
                       "gumbel_root_search": ("GumbelRootSearch", False),
                       "variance_scaled_cpuct": ("VarianceScaledCpuct", False),
                       "enhanced_checks_permille": ("EnhancedChecksPermille", 0),
-                      "root_epsilon_greedy_permille": ("RootEpsilonGreedyPermille", 0)}
+                      "root_epsilon_greedy_permille": ("RootEpsilonGreedyPermille", 0),
+                      "variance_cpuct_scale_permille": ("VarianceCpuctScalePermille", 850),
+                      "enhanced_checks_first_visit": ("EnhancedChecksFirstVisit", False)}
 WAVE2_FLAGS.update(WAVE2_SEARCH_FLAGS)
 # The time-only run's wait head (docs/time_strength_runs.md sections 8 and 11): UseWaitHead adds the network's "wait"
 # output to each board's pass logit; a network without the output plays as before. Sent only when not the engine
@@ -139,7 +141,8 @@ WAVE2_FLAGS.update(WAVE2_TIME_FLAGS)
 TIME_UCI_OPTIONS = frozenset(uci for uci, _ in WAVE2_TIME_FLAGS.values())
 # The ones added with them (CPUCTInitPermille, PolicyTemperaturePermille and GumbelRootSearch are older than wave 2).
 SEARCH_UCI_OPTIONS = frozenset({"CPUCTBase", "FPUReductionPermille", "DynamicFPU", "VarianceScaledCpuct",
-                                "EnhancedChecksPermille", "RootEpsilonGreedyPermille"})
+                                "EnhancedChecksPermille", "RootEpsilonGreedyPermille", "VarianceCpuctScalePermille",
+                                "EnhancedChecksFirstVisit"})
 # Combo flags and their values (the engine's combo options; probe and priced are specified, not built).
 WAVE2_COMBO_VALUES = {"HybridMode": ("off", "gate"), "HybridEventLands": ("all", "sit", "none"),
                       "SitPlane": ("lead", "always")}
@@ -149,7 +152,7 @@ WAVE2_INT_RANGES = {"PassCapK": (1, 64), "TeamTreeReuseToleranceMs": (0, 5000), 
                     "HybridMarginPermille": (0, 1000), "HybridPassPriorPermille": (0, 1000),
                     "CPUCTInitPermille": (1, 10000), "CPUCTBase": (1, 1000000000), "FPUReductionPermille": (0, 10000),
                     "PolicyTemperaturePermille": (100, 10000), "EnhancedChecksPermille": (0, 1000),
-                    "RootEpsilonGreedyPermille": (0, 1000)}
+                    "RootEpsilonGreedyPermille": (0, 1000), "VarianceCpuctScalePermille": (0, 10000)}
 HYBRID_UCI_OPTIONS = frozenset({*(uci for uci, _ in WAVE2_HYBRID_FLAGS.values()), "Hybrid"})
 # Player-option presets, expanded in Python (no preset option is sent, so option order never matters): "continuity"
 # true/false sets the switches it names that the row does not set itself: the three wave 2c fixes and the two

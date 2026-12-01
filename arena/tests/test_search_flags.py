@@ -17,7 +17,8 @@ from arena.tests.test_upstream import _fake_engine, _play_two_searches
 # The defaults the fork's UCI handler advertises (engine/src/interface/uci.cc, search_params.h).
 ENGINE_DEFAULTS = {"CPUCTInitPermille": 3000, "CPUCTBase": 19652, "FPUReductionPermille": 1000, "DynamicFPU": True,
                    "PolicyTemperaturePermille": 1000, "GumbelRootSearch": False, "VarianceScaledCpuct": False,
-                   "EnhancedChecksPermille": 0, "RootEpsilonGreedyPermille": 0}
+                   "EnhancedChecksPermille": 0, "RootEpsilonGreedyPermille": 0,
+                   "VarianceCpuctScalePermille": 850, "EnhancedChecksFirstVisit": False}
 
 
 def test_defaults_match_the_engine_and_send_nothing():
