@@ -34,7 +34,7 @@ pin=$(tr -d '[:space:]' < "$REF")
 # ------------------------------------------------------------------ the checks
 B=""
 if [ "$NO_CHECKS" != 1 ]; then
-  CHECKS_DIR="${CHECKS_DIR:-$(ls -d runs/build_checks/*/ 2>/dev/null | sort | tail -1)}"
+  CHECKS_DIR="${CHECKS_DIR:-$( (ls -d runs/build_checks/*/ 2>/dev/null || true) | sort | tail -1)}"
   CHECKS_DIR="${CHECKS_DIR%/}"
   [ -n "$CHECKS_DIR" ] && [ -d "$CHECKS_DIR" ] \
     || { echo "refused: no build-check round (bash cluster/queue_build_checks.sh first, or NO_CHECKS=1)" >&2; exit 1; }
