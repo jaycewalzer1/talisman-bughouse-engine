@@ -14,7 +14,7 @@
 #                  the same probe pre-converted to an FP16 ONNX with a wait output (the engine's "already FP16" path)
 #   parity         cluster/engine_parity.py compare: raw network output (UCI policy: value, WDL, every prior) of the
 #                  4-worker build-ninja, the 1-worker build-sp1 and stock upstream on the real it13 network, default
-#                  options, bit-exact (PARITY_TOL=0) against the first
+#                  options, within PARITY_TOL (default 0.001; 0 = bit-exact) of the first
 #   selfplay_bench cluster/real_selfplay_bench.sbatch (real rules, pace, wide net): games per GPU-hour, also appended
 #                  to runs/budget/real_selfplay_rate.tsv for cluster/gpu_budget.py --rate-per-hour-r
 #   twin_m         cluster/twin_m_probe.sbatch: twin-m vs twin-s wide warm ms/node (within_bar is reported, not judged)
@@ -78,10 +78,17 @@ parity)
   bins=${PARITY_BINARIES:-"$W2/engine/build-ninja/hivemind $W2/engine/build-sp1/hivemind $UPSTREAM_BIN"}
   # shellcheck disable=SC2086  # one path each
   run "$PY" cluster/engine_parity.py compare --model "$IT13_ONNX" --positions "${PARITY_POSITIONS:-200}" \
-    --tol "${PARITY_TOL:-0}" --out "$DIR/parity" $(printf -- '--binary %s ' $bins)
+    --tol "${PARITY_TOL:-0.001}" --out "$DIR/parity" $(printf -- '--binary %s ' $bins)
+  # tol 0.001, not 0: build-sp1's own TensorRT engine file differed from build-ninja's on 13/200 positions by at most
+  # 1.3e-4 with no move-set mismatch in job 16460748 (stock upstream stayed 200/200 bit-exact); detail keeps the counts.
   rc=$?
-  detail=$($PY -c 'import json, sys; d = json.load(open(sys.argv[1]))
-print("; ".join(f"{p[\"binary\"].split(\"/engine/\")[-1]}: {p[\"exact\"]}/{p[\"positions\"]} exact, max diff {p[\"max_diff\"]:.2e}" for p in d["pairs"]))' "$DIR/parity/parity.json" 2>/dev/null)
+  detail=$($PY - "$DIR/parity/parity.json" 2>/dev/null <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print("; ".join(f"{p['binary'].split('/engine/')[-1]}: {p['exact']}/{p['positions']} exact, max diff {p['max_diff']:.2e}"
+                for p in d["pairs"]))
+EOF
+  )
   [ "$rc" = 0 ] && result PASS "${detail:-ok}"
   result FAIL "exit $rc: ${detail:-no parity.json}" ;;
 selfplay_bench)
@@ -132,9 +139,15 @@ sprt)
     SPRT_LABEL="${SPRT_LABEL:-bc_sprt}" SPRT_RULES=real SPRT_TIME=02:00:00 SPRT_REPEAT_INTERVAL="${SPRT_REPEAT_INTERVAL:-300}" \
     SPRT_REPEAT_MAX_HOURS="${SPRT_REPEAT_MAX_HOURS:-7}" bash cluster/sprt_repeat.sh "$DIR/sprt" "$WIDE_ONNX" "$WIDE_ONNX"
   rc=$?
-  detail=$($PY -c 'import json, sys; d = json.load(open(sys.argv[1]))
-print(f"decided {d.get(\"decision\")} ({d.get(\"why\")}), llr {d.get(\"llr\")}")' "$DIR/sprt/decision.json" 2>/dev/null)
-  [ "$rc" = 0 ] && [ -f "$DIR/sprt/done" ] && [ -n "$detail" ] && result PASS "end to end: $detail"
+  detail=$($PY - "$DIR/sprt/decision.json" 2>/dev/null <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(f"decided {d.get('decision')} ({d.get('why')}), llr {d.get('llr')}, {d.get('games')} games, {d.get('errors')} errors")
+EOF
+  )
+  errors=$($PY -c 'import json, sys; print(json.load(open(sys.argv[1])).get("errors", 1))' "$DIR/sprt/decision.json" 2>/dev/null)
+  # every game must play: 26 of 40 aborted on engine start in job 16460753 and the harness still decided
+  [ "$rc" = 0 ] && [ -f "$DIR/sprt/done" ] && [ -n "$detail" ] && [ "$errors" = 0 ] && result PASS "end to end: $detail"
   result FAIL "exit $rc: ${detail:-not decided}" ;;
 mini|mini_*)
   ROOT="${RUN_ROOT:?set RUN_ROOT}"

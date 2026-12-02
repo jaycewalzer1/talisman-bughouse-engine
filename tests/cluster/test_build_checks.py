@@ -35,7 +35,10 @@ LOOP = ("--real-rules --wide --pace --league --think-labels --gate2 --gate2-rule
 COMBINED_FLAGS = ("--real-rules --pace --league --think-labels --think-policy --think-weight 0.1 --gate2 --gate2-rule "
                   "equal_first --gate2-game-rules real --league-shares 0.5,0,0.5 --league-fixed-model {FIXED} "
                   "--train-heads all --wait-head --engine-wait-head true --think-timing --kl-anchor-weight 0.05 "
-                  "--gate2-promote-z 1")
+                  "--kl-anchor-model {ANCHOR} --gate2-promote-z 1")
+# the launchers' default anchor: the distill's it13 checkpoint (rl-loop's own default, best.pt, is not on PACE)
+IT13_PT = os.path.join(REPO, "third_party", "wave2-hivemind", "artifacts", "distill", "twin-s-clock-it13",
+                       "twin-s-clock-it13.pt")
 
 pytestmark = pytest.mark.skipif(not os.path.isdir(os.path.join(W2, ".git")), reason="no wave2-hivemind checkout")
 
@@ -44,7 +47,7 @@ class Checks(Runs):
     def __init__(self, tmp):
         super().__init__(tmp)
         self.loop(LOOP)
-        self.C = COMBINED_FLAGS.format(FIXED=tmp / "wide.onnx")
+        self.C = COMBINED_FLAGS.format(FIXED=tmp / "wide.onnx", ANCHOR=IT13_PT)
         self.env.update({"CHECKS_REF": str(tmp / "ref"), "CHECKS_PY": str(tmp / "py"),
                          "CHECKS_ROOT": str(tmp / "checks"), "FICS_DATA": str(tmp / "no_fics"),
                          "BUDGET_SPENDABLE": ""})

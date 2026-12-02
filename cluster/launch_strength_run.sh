@@ -29,7 +29,7 @@
 #   --gate2 --gate2-rule equal_first --gate2-game-rules real: the equal arm (k110 vs upstream-it13, 200 pairs) is the
 #     judged score; the free arm can only block
 #   KL_ANCHOR=W (default 0 = off): --kl-anchor-weight W (KL to it13's policy, non-pass actions); KL_ANCHOR_MODEL=PATH
-#     passes --kl-anchor-model (rl-loop's default, artifacts/distill/twin-s-clock-it13/best.pt, must exist).
+#     passes --kl-anchor-model (default with KL_ANCHOR > 0: the distill.s twin-s-clock-it13.pt).
 # Strength-plan items OFF here (all built behind flags; the run stays attributable): playout cap (rank 2) and forced
 # playouts (9) (rl-loop --selfplay-engine-args '--deep-fraction F ...' / '--forced-playouts-k 2 ...'), KL anchor
 # (unless KL_ANCHOR), search options (4, 11, 12), q blend (5), surprise weighting (6), opponent-reply head (7), human
@@ -69,6 +69,9 @@ case "$GATE2_PROMOTE_Z" in 0) ;; *[!0-9.]*|.|'') echo "GATE2_PROMOTE_Z is a numb
 case "$KL_ANCHOR" in 0) ;; *[!0-9.]*|.|'') echo "KL_ANCHOR is a weight >= 0" >&2; exit 1 ;; esac
 case "$PASS_ANCHOR" in 0) ;; *[!0-9.]*|.|'') echo "PASS_ANCHOR is a weight >= 0" >&2; exit 1 ;; esac
 [ -n "$KL_ANCHOR_MODEL" ] && [ "$KL_ANCHOR" = 0 ] && { echo "KL_ANCHOR_MODEL needs KL_ANCHOR > 0" >&2; exit 1; }
+# rl-loop's default anchor path (artifacts/distill/twin-s-clock-it13/best.pt) is not what the distill wrote: use it13's .pt.
+[ "$KL_ANCHOR" != 0 ] && [ -z "$KL_ANCHOR_MODEL" ] \
+  && KL_ANCHOR_MODEL="$PWD/third_party/wave2-hivemind/artifacts/distill/twin-s-clock-it13/twin-s-clock-it13.pt"
 # What this run fixes may not come back through EXTRA (the pilot refuses the rule switches itself).
 for a in $EXTRA; do
   w="${a%%=*}"

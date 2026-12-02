@@ -32,6 +32,8 @@
 #   OPENINGS      opening set (default eval; bughouse, bughouse_canon, chess_controls, bare, train, all)
 #   RULES         arena rules profile: v3 (spec v3 D4, partners flagging together) or v2 (the default)
 #   WARM_KINDS    extra engines to warm before the row, e.g. "upstream wave2" (TensorRT engine files)
+#   WARM_MODELS   ONNX files to warm in the wave 2 engine before the row (a match's own networks, e.g. the SPRT's
+#                 candidate and control: built inside a game they outlast the 120 s engine start)
 #   ENGINE_REF    refuse to start unless third_party/wave2-hivemind is at this commit (the long test sets its round's pin)
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(git rev-parse --show-toplevel)}"
@@ -91,6 +93,7 @@ $PY -c "from arena.players.hivemind import DEFAULT_MODEL; print('engine model', 
 $PY cluster/warm_engine.py || exit 1
 $PY cluster/engine_parity.py check || exit 1
 for kind in ${WARM_KINDS:-}; do $PY cluster/warm_engine.py --kind "$kind" || exit 1; done
+for model in ${WARM_MODELS:-}; do $PY cluster/warm_engine.py --kind wave2 --model "$model" || exit 1; done
 
 $PY -m arena.pool run --pool "${POOL:-arena/pools/phase1.json}" "${ARGS[@]}" --opponent "${OPPONENT:-stock-centralized}" --openings "${OPENINGS:-eval}" \
   --pairs "${PAIRS:-800}" --workers "${WORKERS:-3}" --seed "${SEED:-0}" --base-ms "${BASE_MS:-60000}" \

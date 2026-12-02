@@ -179,6 +179,9 @@ if [ "$GATE2" = 1 ]; then
       flags="$flags --gate2-$flag ${!v}"
     fi
   done
+  # rl-loop refuses a gate whose minimum (150 pairs, gate2.MIN_PAIRS) is more than it plays: a short gate (the build
+  # checks' 40 games) asks for every pair it plays instead.
+  [ $((GATE2_GAMES / 2)) -lt 150 ] && flags="$flags --gate2-min-pairs $((GATE2_GAMES / 2))"
 fi
 [ -n "$EXTRA" ] && flags="$flags $EXTRA"
 echo "WAVE2_EXTRA: $flags"

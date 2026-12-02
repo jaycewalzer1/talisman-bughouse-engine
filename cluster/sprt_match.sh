@@ -168,7 +168,9 @@ for k in $(seq "$PARTS"); do
   if [ "$STOPPED" = 1 ]; then echo "sprt $LABEL part$k: not submitted ($OUT/STOP)"; break; fi
   mkdir -p "$dir"
   vars=(NAME="${dir#"$REPO"/runs/}" ENGINE_REF="$have" OPPONENT=wave2-self CONTENDER_KW="$CKW" OPPONENT_KW="$OKW"
-        BASE_MS="$BASE_MS" PAIRS="$PART_PAIRS" SEED=$((SEED_BASE + k)) "${W2[@]}")
+        BASE_MS="$BASE_MS" PAIRS="$PART_PAIRS" SEED=$((SEED_BASE + k)) "${W2[@]}"
+        # both networks are new to the node: 26 of 40 check games timed out building them mid-game (job 16460753)
+        "WARM_MODELS=$OUT/candidate.onnx $OUT/control.onnx")
   if [ "${DRY_RUN:-0}" = 1 ]; then
     printf 'DRY_RUN'; printf ' %q' "${vars[@]}" sbatch --parsable ${SBATCH_DEPENDENCY:+--dependency=$SBATCH_DEPENDENCY} -J "$name" -t "${SPRT_TIME:-05:00:00}" -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
     id="dry$k"

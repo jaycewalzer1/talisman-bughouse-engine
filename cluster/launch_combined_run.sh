@@ -13,7 +13,7 @@
 #     head and the think_gain head all train; the engine uses the wait head in self-play, labels and the gate
 #   THINK=1: --think-labels --think-policy --think-weight 0.1, --think-timing (THINK_TIMING=1), think check tg_<RUN>
 #     with WAIT_PROBE=1 (the wait head on TensorRT) before iteration 1
-#   KL anchor on: --kl-anchor-weight KL_ANCHOR (0.05; 0 = off), KL_ANCHOR_MODEL (rl-loop's default: it13's checkpoint)
+#   KL anchor on: --kl-anchor-weight KL_ANCHOR (0.05; 0 = off), KL_ANCHOR_MODEL (default: third_party/wave2-hivemind/artifacts/distill/twin-s-clock-it13/twin-s-clock-it13.pt)
 #   gate: --gate2-rule equal_first --gate2-promote-z GATE2_PROMOTE_Z (1): promote only when the equal arm's
 #     d - 1 SE >= 0 (so an equal-arm drop never promotes), the free arm (time policy) blocks on a drop or too few
 #     pairs, exactly as time_first guards its equal arm. No new rule: gate2.py's rules are sum (no z; the plan says
@@ -95,6 +95,9 @@ else
   [ "$GPU_HOURS" -le 150 ] || { echo "refused: GPU_HOURS $GPU_HOURS > 150 without LONG=1 (LONG=1 allows up to 3600)" >&2; exit 1; }
 fi
 [ -n "$KL_ANCHOR_MODEL" ] && [ "$KL_ANCHOR" = 0 ] && { echo "KL_ANCHOR_MODEL needs KL_ANCHOR > 0" >&2; exit 1; }
+# rl-loop's default anchor path (artifacts/distill/twin-s-clock-it13/best.pt) is not what the distill wrote: use it13's .pt.
+[ "$KL_ANCHOR" != 0 ] && [ -z "$KL_ANCHOR_MODEL" ] \
+  && KL_ANCHOR_MODEL="$PWD/third_party/wave2-hivemind/artifacts/distill/twin-s-clock-it13/twin-s-clock-it13.pt"
 
 # ------------------------------------------------------------------ optional features (EXTRA_ON)
 feat_loop=""; feat_engine=""; feat_flags=()

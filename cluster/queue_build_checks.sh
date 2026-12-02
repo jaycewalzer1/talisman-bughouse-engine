@@ -9,7 +9,7 @@
 # Checks (CHECKS, default all; each waits afterok on the build, --kill-on-invalid-dep=yes):
 #   build           bc_build: cluster/build.sh + build_sp1.sh (full wave 2 ctest inside build.sh)
 #   wait_head       think_gain_check WAIT_PROBE=1 WAIT_FP16=1: the wait head's TensorRT binding, FP16 network included
-#   parity          engine_parity.py compare: 4-worker build-ninja vs 1-worker build-sp1 vs stock upstream, it13, bit-exact
+#   parity          engine_parity.py compare: 4-worker build-ninja vs 1-worker build-sp1 vs stock upstream, it13, within 0.001 (PARITY_TOL)
 #   selfplay_bench  real-rules self-play games/GPU-h under --real-rules --pace (recorded in runs/budget/real_selfplay_rate.tsv)
 #   twin_m          twin-m vs twin-s ms/node probe
 #   hoarding        the real-rules hoarding drop-rate reference (it13 widened vs upstream-it13, 100 games; critique 17)
