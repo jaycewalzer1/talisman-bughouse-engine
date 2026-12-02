@@ -350,7 +350,8 @@ def test_queue_all_runs_dry_from_the_checked_build(checks):
                    'echo "rescore DRY_RUN=$DRY_RUN dep=${SBATCH_DEPENDENCY:-}"'))
     assert r.returncode == 0, r.stdout + r.stderr
     assert f"checks: {d} passed" in r.stdout and "shared build 5555" in r.stdout
-    assert "budget: caps 130 + 130 + 1000 + 1000 + rescore ~21 + reserve 30 = 2311 of 6700 spendable" in r.stdout
+    assert ("budget: caps strength1 130 + time1 130 + combined1 1000 + combinedvo 1000 + rescore 21 + reserve 30 = "
+            "2311 of 6700 spendable") in r.stdout
     for run, n in (("strength1", 2), ("time1", 2), ("combined1", 14), ("combinedvo", 14)):
         chain = chain_lines(r.stderr, run)
         assert len(chain) == n, (run, len(chain))
@@ -360,6 +361,21 @@ def test_queue_all_runs_dry_from_the_checked_build(checks):
     assert "--league-shares 0.05,0,0.95 " in chain_lines(r.stderr, "combinedvo")[0]
     assert "--league-shares 0.5,0,0.5 " in chain_lines(r.stderr, "combined1")[0]
     assert "gpu_hours 1000" in r.stdout and "rescore DRY_RUN=1 dep=afterok:5555" in r.stdout
+
+
+def test_queue_all_runs_time_long_alone(checks):
+    d = round_dir(checks)
+    r = checks.run(QUEUE_ALL, DRY_RUN=1, CHECKS_DIR=d, BUDGET_SPENDABLE=6700, RUNS="timelong1 rescore",
+                   QA_RESCORE=script(checks.tmp / "rs.sh", 'echo "rescore DRY_RUN=$DRY_RUN"'))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "budget: caps timelong1 1000 + rescore 21 + reserve 30 = 1051 of 6700 spendable" in r.stdout
+    chain = chain_lines(r.stderr, "timelong1")
+    assert len(chain) == 14 and "MAX_ITER=25 " in chain[0] and "--train-heads time" in chain[0]
+    for run in ("strength1", "time1", "combined1", "combinedvo"):
+        assert chain_lines(r.stderr, run) == [], run
+    assert "queued from build 5555: timelong1 (LONG, 1000, 25 iterations), rescore (~21)" in r.stdout
+    r = checks.run(QUEUE_ALL, DRY_RUN=1, NO_CHECKS=1, BUDGET_SPENDABLE=6700, RUNS="timelong1")
+    assert r.returncode == 1 and "builds through strength1" in r.stderr
 
 
 def test_queue_all_runs_refusals(checks):

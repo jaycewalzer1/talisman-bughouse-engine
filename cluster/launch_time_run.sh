@@ -7,6 +7,7 @@
 # (docs/real_rules.md; any seat may wait at any time). A thin wrapper of cluster/launch_real_pilot.sh with:
 #   RUN time1, WIDE=1 (it13 widened), ITERS=3, GAMES_PER_ITER=10000, WORKERS=3, SEGMENT_GAMES=500, CHAIN=2 (2 iterations a job),
 #   GPU_HOURS=130 (the watchdog's cap; strength1 + time1 at their defaults = 260 < 300; more than 150 is refused)
+#   LONG=1: the large time-only run (RUN timelong1, ITERS 25, GPU_HOURS 1000, up to 3600, CHAIN ITERS/2 + 1)
 #   PACE=1 (--pace), LEAGUE=1 (--league) with --league-shares 0.5,0,0.5: half the self-play segments are against the
 #     fixed opponent (--league-fixed-model: it13 widened, WIDE_ONNX, the same file as the incumbent; the lineage's
 #     it0 is narrow it13, which the engine refuses opposite a wide learner) at the default k list 80,110,160,250,400 (cycled, PFSP
@@ -35,9 +36,16 @@
 # Local checks only: TIME_PILOT (the wrapped launcher), PILOT_REF, PILOT_W2 (as launch_real_pilot.sh).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-RUN="${RUN:-time1}"
-DRY_RUN="${DRY_RUN:-0}"; BUILD="${BUILD:-0}"
-ITERS="${ITERS:-3}"; GAMES_PER_ITER="${GAMES_PER_ITER:-10000}"; GPU_HOURS="${GPU_HOURS:-130}"; CHAIN="${CHAIN:-2}"
+DRY_RUN="${DRY_RUN:-0}"; BUILD="${BUILD:-0}"; LONG="${LONG:-0}"
+case "$LONG" in 0|1) ;; *) echo "LONG is 0 or 1" >&2; exit 1 ;; esac
+if [ "$LONG" = 1 ]; then
+  RUN="${RUN:-timelong1}"; ITERS="${ITERS:-25}"; GPU_HOURS="${GPU_HOURS:-1000}"
+  case "$ITERS" in ''|*[!0-9]*|0) echo "ITERS must be a positive whole number" >&2; exit 1 ;; esac
+  CHAIN="${CHAIN:-$(( (ITERS + 1) / 2 + 1 ))}"
+else
+  RUN="${RUN:-time1}"; ITERS="${ITERS:-3}"; GPU_HOURS="${GPU_HOURS:-130}"; CHAIN="${CHAIN:-2}"
+fi
+GAMES_PER_ITER="${GAMES_PER_ITER:-10000}"
 LEAGUE_SHARES="${LEAGUE_SHARES:-0.5,0,0.5}"
 THINK_TIMING="${THINK_TIMING:-1}"
 EXTRA="${EXTRA:-}"
@@ -55,7 +63,11 @@ for v in ITERS GAMES_PER_ITER GPU_HOURS CHAIN; do
 done
 case "$EQUAL_FLOOR" in abs) EQUAL_FLOOR="" ;; relative|relative:[0-9]*) ;; *) echo "EQUAL_FLOOR is relative[:M] or abs" >&2; exit 1 ;; esac
 case "$GATE2_PROMOTE_Z" in 0) ;; *[!0-9.]*|.|'') echo "GATE2_PROMOTE_Z is a number >= 0" >&2; exit 1 ;; esac
-[ "$GPU_HOURS" -le 150 ] || { echo "refused: GPU_HOURS $GPU_HOURS > 150 (strength1 + time1 must stay under 300)" >&2; exit 1; }
+if [ "$LONG" = 1 ]; then
+  [ "$GPU_HOURS" -le 3600 ] || { echo "refused: GPU_HOURS $GPU_HOURS > 3600 even with LONG=1" >&2; exit 1; }
+else
+  [ "$GPU_HOURS" -le 150 ] || { echo "refused: GPU_HOURS $GPU_HOURS > 150 (strength1 + time1 must stay under 300; LONG=1 allows up to 3600)" >&2; exit 1; }
+fi
 # What this run fixes may not come back through EXTRA (the pilot refuses the rule switches itself).
 for a in $EXTRA; do
   w="${a%%=*}"
@@ -140,7 +152,7 @@ echo "watchdog: cap cancels running jobs $cr," \
      "equal floor ${EQUAL_FLOOR:-0.40 absolute}; gate2 promote z $GATE2_PROMOTE_Z" \
      "$([ "$GATE2_PROMOTE_Z" = 0 ] && echo "(d >= 0 promotes: a promotion is not evidence of a gain)")"
 rc=0
-env -u GATE2_PROMOTE_Z -u THINK_TIMING -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE \
+env -u GATE2_PROMOTE_Z -u THINK_TIMING -u LEAGUE_SHARES -u BUILD_FROM -u DRY_BUILD_LINE -u LONG \
   WAIT_PROBE=1 CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" EQUAL_FLOOR="$EQUAL_FLOOR" RUN="$RUN" DRY_RUN="$DRY_RUN" BUILD="$BUILD" BUILD_ID="$BUILD_ID" WIDE=1 ITERS="$ITERS" \
   GAMES_PER_ITER="$GAMES_PER_ITER" GPU_HOURS="$GPU_HOURS" CHAIN="$CHAIN" PACE=1 LEAGUE=1 THINK=1 GATE2=1 \
   GATE2_RULE=time_first EXTRA="$flags" NO_PULL=1 PILOT_PULLED=1 bash "$PILOT" || rc=$?
