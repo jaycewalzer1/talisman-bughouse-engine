@@ -25,10 +25,16 @@
 #                0 0 and it13's value, WDL and priors within TOL, with UseWaitHead true as well; the probe's offsets
 #                match Python ONNX Runtime's "wait" output on the engine's own input planes within TOL, and with
 #                UseWaitHead true its pass prior moves the way of the offset (the line says "(applied)")
+# WAIT_FP16=1 (default 0; needs WAIT_PROBE=1; cluster/queue_build_checks.sh sets it) adds an FP16 network with a wait
+# output: the engine's own converter (engine/scripts/convert_onnx_fp16.py, keep_io_types off) turns wait.onnx and
+# wait-probe.onnx into all-FP16 ONNX files, which the engine loads as they are ("already FP16; skipping conversion"):
+#   wait_fp16          the conversion
+#   wait_fp16_compare  wait_compare on the FP16 files; the probe's offsets are checked against ONNX Runtime on the
+#                      FP32 probe (--wait-reference), within TOL
 #   sbatch cluster/think_gain_check.sbatch                    (OUT defaults to runs/think_gain_check/<job id>)
 #   DRY_RUN=1 bash cluster/think_gain_check.sbatch            prints the plan, runs nothing
 #   OUT=/tmp/tg ENGINE=<ONNX Runtime build>/hivemind bash cluster/think_gain_check.sbatch   (a local run on the Mac)
-# Variables: OUT, W2 (wave2-hivemind checkout), ENGINE, IT13_ONNX, IT13_PT, POSITIONS, SEED, TOL, WAIT_PROBE.
+# Variables: OUT, W2 (wave2-hivemind checkout), ENGINE, IT13_ONNX, IT13_PT, POSITIONS, SEED, TOL, WAIT_PROBE, WAIT_FP16.
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(git rev-parse --show-toplevel)}"
 [ -n "${SLURM_JOB_ID:-}" ] && [ "${DRY_RUN:-0}" != 1 ] && source cluster/env.sh
@@ -46,6 +52,9 @@ SEED="${SEED:-0}"
 TOL="${TOL:-2e-2}"
 WAIT_PROBE="${WAIT_PROBE:-0}"
 case "$WAIT_PROBE" in 0|1) ;; *) echo "WAIT_PROBE is 0 or 1" >&2; exit 2 ;; esac
+WAIT_FP16="${WAIT_FP16:-0}"
+case "$WAIT_FP16" in 0|1) ;; *) echo "WAIT_FP16 is 0 or 1" >&2; exit 2 ;; esac
+[ "$WAIT_FP16" = 1 ] && [ "$WAIT_PROBE" != 1 ] && { echo "WAIT_FP16=1 needs WAIT_PROBE=1" >&2; exit 2; }
 # Absolute paths: add-head and the probe run inside W2, and the engine runs with its own folder as cwd, so a path
 # relative to the repo root would land in, or be looked up from, the wrong folder.
 abspath() { case "$1" in ""|/*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
@@ -65,6 +74,10 @@ if [ "${DRY_RUN:-0}" = 1 ]; then
     echo "  wait_headed: $W2PY -m hivemind.time_strength add-heads --checkpoint ${IT13_PT:-<fetched clock-it13-checkpoint>} --out $OUT/wait --wait"
     echo "  wait_probe: $OUT/wait/wait-probe.onnx (random wait last layer)"
     echo "  wait_compare: $PY $OUT/think_gain_check.py wait --engine $ENGINE --it13 $IT13_ONNX --positions $POSITIONS --tol $TOL"
+    if [ "$WAIT_FP16" = 1 ]; then
+      echo "  wait_fp16: $W2PY $W2/engine/scripts/convert_onnx_fp16.py $OUT/wait/wait.onnx $OUT/wait/wait-fp16.onnx (and wait-probe-fp16.onnx)"
+      echo "  wait_fp16_compare: $PY $OUT/think_gain_check.py wait --wait-zero $OUT/wait/wait-fp16.onnx --wait-probe $OUT/wait/wait-probe-fp16.onnx --wait-reference $OUT/wait/wait-probe.onnx --tag fp16"
+    fi
   fi
   exit 0
 fi
@@ -333,7 +346,7 @@ def wait(args):
                 diffs += [abs(plain[board][m] - zero[board].get(m, math.inf)) for m in plain[board]]
             worst["zero_vs_it13"] = max(worst["zero_vs_it13"], max(diffs))
     planes = engine_planes(args.engine, jobs, Path(args.out))
-    reference = onnx_outputs(args.wait_probe, planes)
+    reference = onnx_outputs(args.wait_reference or args.wait_probe, planes)
     if "wait" not in reference:
         failures.append("the probe ONNX has no wait output")
     else:
@@ -364,7 +377,8 @@ def wait(args):
             failures.append("no position listed a pass prior to check UseWaitHead against")
     failures += [f"{k} {v:.3e} > tol {args.tol}" for k, v in worst.items() if not v <= args.tol]
     report = {"positions": len(jobs), "tol": args.tol, "worst": worst, "failures": failures[:20]}
-    (Path(args.out) / "wait_compare.json").write_text(json.dumps(report, indent=1) + "\n")
+    report["zero"], report["probe"] = args.wait_zero, args.wait_probe
+    (Path(args.out) / f"wait_compare{'_' + args.tag if args.tag else ''}.json").write_text(json.dumps(report, indent=1) + "\n")
     print(json.dumps(report))
     return 1 if failures else 0
 
@@ -378,6 +392,8 @@ def main():
     parser.add_argument("--probe", required=True)
     parser.add_argument("--wait-zero")
     parser.add_argument("--wait-probe")
+    parser.add_argument("--wait-reference", help="ONNX Runtime reference for the probe's offsets (default the probe)")
+    parser.add_argument("--tag", default="", help="suffix of the report file (wait_compare_<tag>.json)")
     parser.add_argument("--positions", type=int, default=50)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--tol", type=float, default=2e-2)
@@ -427,6 +443,17 @@ PROBE
   check wait_compare "policy: zero wait = it13, probe offsets vs ONNX Runtime, UseWaitHead applies them, tol $TOL" \
     "$PY" "$OUT/think_gain_check.py" wait "${NETS[@]}" --wait-zero "$WAITD/wait.onnx" \
     --wait-probe "$WAITD/wait-probe.onnx" --positions "$POSITIONS" --seed "$SEED" --tol "$TOL" --out "$OUT"
+  if [ "$WAIT_FP16" = 1 ]; then
+    wait_fp16() {
+      local conv="$W2/engine/scripts/convert_onnx_fp16.py" f
+      for f in wait wait-probe; do "$W2PY" "$conv" "$WAITD/$f.onnx" "$WAITD/$f-fp16.onnx" || return 1; done
+    }
+    check wait_fp16 "wait.onnx and wait-probe.onnx to all-FP16 ONNX (engine/scripts/convert_onnx_fp16.py)" wait_fp16
+    check wait_fp16_compare "FP16 wait networks: zero wait = it13, probe offsets vs ONNX Runtime on the FP32 probe, tol $TOL" \
+      "$PY" "$OUT/think_gain_check.py" wait "${NETS[@]}" --wait-zero "$WAITD/wait-fp16.onnx" \
+      --wait-probe "$WAITD/wait-probe-fp16.onnx" --wait-reference "$WAITD/wait-probe.onnx" --tag fp16 \
+      --positions "$POSITIONS" --seed "$SEED" --tol "$TOL" --out "$OUT"
+  fi
 fi
 
 "$PY" - "$TSV" "$OUT/think_check.json" "$(git -C "$W2" rev-parse HEAD)" <<'EOF'

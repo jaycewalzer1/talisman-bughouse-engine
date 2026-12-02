@@ -23,6 +23,8 @@
 # plays about 270-300 games at 120 s), ANCHOR_EVERY (2: only iterations N with N % ANCHOR_EVERY == 0; FORCE=1 any),
 # SEED_BASE (5000: part k plays seed SEED_BASE + k in every iteration, so iterations meet the same openings),
 # BASE_MS (120000), MAX_TRIES (3), NO_SUBMIT (1: merge only), DRY_RUN (1: print the sbatch commands, submit nothing).
+# ANCHOR_RULES (v3, the default as before; real: the arena's real rules, docs/real_rules.md, for real-rules runs such as
+# cluster/launch_combined_run.sh). Recorded in config.json only when real; a later call with other rules is refused.
 set -euo pipefail
 RUN_ROOT="${1:-${RUN_ROOT:-}}"
 ITER="${2:-${ITER:-}}"
@@ -38,6 +40,8 @@ EVERY="${ANCHOR_EVERY:-2}"
 SEED_BASE="${SEED_BASE:-5000}"
 BASE_MS="${BASE_MS:-120000}"
 MAX_TRIES="${MAX_TRIES:-3}"
+ANCHOR_RULES="${ANCHOR_RULES:-v3}"
+case "$ANCHOR_RULES" in v3|real) ;; *) echo "ANCHOR_RULES is v3 or real" >&2; exit 2 ;; esac
 PY=.venv/bin/python
 RUN=$(basename "$RUN_ROOT")
 IT="$RUN_ROOT/runs/rl-it$ITER"
@@ -65,11 +69,11 @@ fi
 # promotion or a changed default does not change what a resubmitted part plays.
 mkdir -p "$OUT" && touch "$OUT/jobs.tsv"
 if [ ! -f "$OUT/config.json" ]; then
-  $PY - "$IT" "$OUT" "$ANCHORS" "$have" "$GAMES" "$PARTS" "$SEED_BASE" "$BASE_MS" > "$OUT/config.json.tmp" <<'EOF'
+  $PY - "$IT" "$OUT" "$ANCHORS" "$have" "$GAMES" "$PARTS" "$SEED_BASE" "$BASE_MS" "$ANCHOR_RULES" > "$OUT/config.json.tmp" <<'EOF'
 import hashlib, json, os, shutil, sys
 sys.path.insert(0, os.getcwd())
 from arena.players.upstream import WAVE2_FLAGS, wave2_flag_options
-it, out, anchors, ref, games, parts, seed_base, base_ms = sys.argv[1:]
+it, out, anchors, ref, games, parts, seed_base, base_ms, rules = sys.argv[1:]
 gate = None
 for name in ("match_generator", "match_it0"):
     try:
@@ -96,11 +100,14 @@ if bad:
 json.dump({"iteration": int(os.path.basename(it)[5:]), "engine_ref": ref, "model": model, "model_sha256": sha,
            "contender_kw": {**kw, "model": model}, "games": int(games), "parts": int(parts),
            "seed_base": int(seed_base), "base_ms": int(base_ms), "gate_wave2": gate,
-           "anchors": {a: {"opponent": known[a][0], "opponent_kw": known[a][1]} for a in anchors.split()}},
+           "anchors": {a: {"opponent": known[a][0], "opponent_kw": known[a][1]} for a in anchors.split()},
+           **({"rules": "real"} if rules == "real" else {})},
           sys.stdout, indent=1)
 EOF
   mv "$OUT/config.json.tmp" "$OUT/config.json"
 fi
+have_rules=$($PY -c 'import json, sys; print(json.load(open(sys.argv[1])).get("rules", "v3"))' "$OUT/config.json")
+[ "$have_rules" = "$ANCHOR_RULES" ] || { echo "it$ITER anchors: $OUT was started under $have_rules rules, not $ANCHOR_RULES; refused" >&2; exit 1; }
 
 # One line per anchor: name, opponent, opponent options, contender options (all from config.json)
 lines=$($PY -c '
@@ -161,7 +168,7 @@ EOF
 
 # Warm measurement: a cold first-measured arm reads ~20% slow and gets ~20% fewer nodes per clock second
 # (docs/speed_gap.md; hybrid1 it2 anchors charged ours 0.050-0.052 vs the opponent 0.040-0.042).
-W2=(POOL=arena/pools/wave2.json SETUP=pool OPENINGS=bughouse RULES=v3 MEASURE=1 MEASURE_NODES=800
+W2=(POOL=arena/pools/wave2.json SETUP=pool OPENINGS=bughouse RULES="$ANCHOR_RULES" MEASURE=1 MEASURE_NODES=800
     "WARM_KINDS=upstream wave2" "MEASURE_WARM_MS=${MEASURE_WARM_MS:-3000}" "MEASURE_REPEATS=${MEASURE_REPEATS:-10}")
 all_done=1
 while IFS=$'\t' read -r anchor opponent okw ckw games parts seed_base base_ms ref; do

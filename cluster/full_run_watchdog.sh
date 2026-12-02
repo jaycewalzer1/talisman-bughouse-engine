@@ -39,6 +39,11 @@
 #            its 120 s anchor matches, and finished parts are merged; only iterations from anchors/FROM on (written at
 #            the first pass: the newest due finished iteration then, so turning anchors on mid-run does not backfill;
 #            ANCHOR_FROM=N overrides)
+#   anchor stop  only with ANCHOR_STOP=1 (opt-in; cluster/launch_combined_run.sh sets it): the strength plan's P4 anchor
+#            rules on the ANCHOR_STOP_NAME (upstream-it13) reads (cluster/anchor_stop_rule.py: ANCHOR_STOP_FLAT (3) reads
+#            in a row not above the best, or the newest more than ANCHOR_STOP_DROP (0.06) below the best) -> stop as
+#            at the cap (STOP_WORKERS, rl-loop.stop, pending jobs cancelled; running ones too with CAP_CANCEL_RUNNING=1),
+#            the reason in anchors/STOP_RULE. The drop rule's "revert to the best network" is left to a person.
 #   metrics  cluster/run_metrics.py on the login node when a stage marker, probe or anchor result is newer than the
 #            last collection, then --alerts; new lines of alerts.tsv are copied into watchdog.log. Alerts never cancel
 #            anything: a stop-level alert is a recommendation for a person.
@@ -180,6 +185,12 @@ DEP_BAD='FAILED|OUT_OF_ME|TIMEOUT|CANCELLED|NODE_FAIL|BOOT_FAIL|DEADLINE|PREEMPT
 start=$SECONDS
 while :; do
   monitor_pass
+  if [ "${ANCHOR_STOP:-0}" = 1 ] && [ ! -e "$ROOT/STOP_WORKERS" ] \
+     && why=$($PY cluster/anchor_stop_rule.py "$ROOT" --anchor "${ANCHOR_STOP_NAME:-upstream-it13}" \
+                --flat "${ANCHOR_STOP_FLAT:-3}" --drop "${ANCHOR_STOP_DROP:-0.06}"); then
+    mkdir -p "$ROOT/anchors" && echo "$why" > "$ROOT/anchors/STOP_RULE"
+    stop_run "$why"
+  fi
   # The cap comes before the cancelling checks, so a pass that also cancels still leaves the stop files behind.
   if [ -n "$GPU_HOURS" ] && [ ! -e "$ROOT/STOP_WORKERS" ]; then
     used=$(gpu_hours)
@@ -249,7 +260,8 @@ sys.exit(1)' "$tsv" "$ROOT/runs"); then
   if [ $((SECONDS - start)) -ge "$LIFE_S" ]; then
     say "handing over to a fresh watchdog"
     RUN=$RUN RUNS_DIR=$RUNS_DIR SINCE=$SINCE CAP_SINCE=$CAP_SINCE GPU_HOURS=$GPU_HOURS MONITOR=$MONITOR ANCHORS="$ANCHORS" \
-      EQUAL_FLOOR="$EQUAL_FLOOR" CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" sb cluster/full_run_watchdog.sh >/dev/null
+      EQUAL_FLOOR="$EQUAL_FLOOR" CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" ANCHOR_STOP="${ANCHOR_STOP:-0}" \
+      sb cluster/full_run_watchdog.sh >/dev/null
     exit 0
   fi
   sleep "$POLL_S"

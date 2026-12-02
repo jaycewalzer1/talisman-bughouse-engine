@@ -114,6 +114,10 @@ WORKER="${WORKER:-0}"
 BALANCE="${BALANCE:-0}"
 BALANCE_PRIOR="${BALANCE_PRIOR:-}"
 BALANCE_ARGS="${BALANCE_ARGS:-}"
+# rl-loop --selfplay-engine-args takes one argument with spaces ('--forced-playouts-k 2 ...'), which WAVE2_EXTRA (split
+# on whitespace) cannot carry: SELFPLAY_ENGINE_ARGS passes it as one argument to rl-loop (main job and workers).
+# Unset or empty: nothing is added (cluster/launch_combined_run.sh, cluster/queue_build_checks.sh set it).
+SELFPLAY_ENGINE_ARGS="${SELFPLAY_ENGINE_ARGS:-}"
 
 die() { echo "wave2_iterate: $*" >&2; exit 1; }
 done_step() { echo "${2:-}" > "$ROOT/.done_$1"; }
@@ -137,6 +141,7 @@ echo "run $ROOT  iterations +$ITERS  games $GAMES_PER_ITER ($SEGMENT_GAMES per s
 echo "train lr $LR trunk $TRUNK_LR  batch $BATCH_SIZE  passes $NEW_PASSES/$REPLAY_PASSES  promote above $PROMOTE_ABOVE"
 echo "gate: $( [ "$NO_GATE" = 1 ] && echo off || echo "$MATCH_GAMES games at $MATCH_MS ms vs the generator and vs it13" )"
 echo "wave 2: base mix ${BASE_MIX:-preset}  extra ${WAVE2_EXTRA:-none}  allow stock $ALLOW_STOCK"
+[ -n "$SELFPLAY_ENGINE_ARGS" ] && echo "self-play engine args: $SELFPLAY_ENGINE_ARGS"
 echo "wave 2b: AB $AB  WIDE ${WIDE_SET:-unset}  arrivals weight $ARRIVALS_WEIGHT"
 [ "$BALANCE" = 1 ] && echo "search balance: on  prior ${BALANCE_PRIOR:-<RUN>/balance/prior.json}  args ${BALANCE_ARGS:-default}"
 
@@ -227,6 +232,7 @@ loop_args() {  # the rl-loop arguments shared by the main job and its workers
   [ -n "$BASE_MIX" ] && ARGS+=(--base-mix "$BASE_MIX")
   [ "$NO_GATE" = 1 ] && ARGS+=(--no-gate)
   [ "$ALLOW_STOCK" = 1 ] && ARGS+=(--allow-stock-engine)
+  [ -n "$SELFPLAY_ENGINE_ARGS" ] && ARGS+=(--selfplay-engine-args "$SELFPLAY_ENGINE_ARGS")
   [ "$ARM_WIDE" = 1 ] && ARGS+=(--wide --arrivals-weight "$ARRIVALS_WEIGHT")
   if [ "$BALANCE" = 1 ]; then
     if [ -n "$BALANCE_ARGS" ]; then
@@ -263,6 +269,7 @@ if ! is_done "loop_$LAST"; then
     export RUN RUNS_DIR WIDE AB=0 GAMES_PER_ITER SEGMENT_GAMES VAL_GAMES PARALLEL_GAMES WINDOW NEW_PASSES \
       REPLAY_PASSES BATCH_SIZE BASE_MIX WAVE2_EXTRA LR TRUNK_LR PROMOTE_ABOVE MATCH_GAMES MATCH_MS NO_GATE \
       ALLOW_STOCK W2 WORKERS LINEAGE ARRIVALS_WEIGHT SP_ENGINE MATCH_ENGINE
+    [ -n "$SELFPLAY_ENGINE_ARGS" ] && export SELFPLAY_ENGINE_ARGS
     [ "$BALANCE" = 1 ] && export BALANCE BALANCE_PRIOR BALANCE_ARGS
     ARGS+=(--shared-selfplay --selfplay-hook "bash $REPO/cluster/selfplay_workers.sh")
   fi
