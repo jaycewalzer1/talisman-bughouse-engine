@@ -141,6 +141,12 @@ else
   echo "build: $B (BUILD_ID, not rebuilt)"
 fi
 DEP=(--dependency="afterok:$B" --kill-on-invalid-dep=yes)
+# Slurm refuses afterok on a job it has already purged ("Job dependency problem"): a finished BUILD_ID needs no wait.
+if [ -n "${BUILD_ID:-}" ] && [ "$DRY_RUN" != 1 ] && ! squeue -h -j "$B" >/dev/null 2>&1; then
+  state=$(sacct -n -X -j "$B" -o State 2>/dev/null | tr -d ' ' | head -1)
+  [ "$state" = COMPLETED ] || { echo "BUILD_ID $B is not queued and not COMPLETED (${state:-unknown})" >&2; exit 1; }
+  DEP=()
+fi
 
 # ------------------------------------------------------------------ the single-job checks
 submit_check() {  # check time [extra sbatch args]
