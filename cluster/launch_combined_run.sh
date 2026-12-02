@@ -74,6 +74,7 @@ PILOT="${COMBINED_PILOT:-cluster/launch_real_pilot.sh}"
 REF="${PILOT_REF:-cluster/wave2_engine.ref}"
 W2="${PILOT_W2:-third_party/wave2-hivemind}"
 W2PY="${PILOT_PY:-$W2/.venv/bin/python}"
+case "$W2PY" in /*) ;; *) W2PY="$PWD/$W2PY" ;; esac   # run from inside $W2
 RUNS_DIR="${FULL_RUNS:-runs/full}"
 # heads + trainer modes, the KL NaN fix, the engine reading "wait", rl-loop --engine-wait-head, --selfplay-engine-args/--human-data
 COMBINED_NEED="474a4ea:--train-heads/--wait-head 625f97f:KL-anchor-NaN-fix 1c0cfde:engine-wait-output 5edc683:--engine-wait-head 366ad78:--selfplay-engine-args/--human-data"
