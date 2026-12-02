@@ -48,3 +48,30 @@ def test_lockstep_game_and_aborted_games(tmp_path):
     assert r["groups"]["Wave2"]["p_at_least"]["2"] == 0
     assert r["groups"]["Upstream-v3"]["same_ts_partner_share"] == 0.5  # 2 of its 4 moves land with the partner's
     assert r["board_gap_mean_max"] == 1
+
+
+def test_per_game_scores_and_own_waits(tmp_path):
+    moves = [("B_white", 100), ("A_white", 200), ("A_black", 300), ("A_white", 400), ("A_black", 500),
+             ("A_white", 600), ("A_black", 700), ("B_black", 800)]
+    _write(tmp_path / "game_0001.jsonl", moves)  # T1 (Wave2) wins
+    (row,) = ms.per_game([str(tmp_path / "game_0001.jsonl")])
+    assert row["Wave2"] == {"own": 1, "streaks2": 1, "moves": 4, "score": 1.0}
+    assert row["Upstream-v3"]["own"] == 0 and row["Upstream-v3"]["score"] == 0.0
+
+
+def test_plot_waits_writes_the_figure_and_table(tmp_path):
+    from tools import plot_waits
+
+    moves = [("B_white", 100), ("A_white", 200), ("A_black", 300), ("A_white", 400), ("B_black", 500)]
+    for it, label in enumerate(("incumbent", "it1-candidate")):
+        d = tmp_path / "run" / "gate2" / "nets" / f"n{it}"
+        (d / "free" / "part1").mkdir(parents=True)
+        (d / "config.json").write_text(json.dumps({"label": label}))
+        _write(d / "free" / "part1" / "game_0001.jsonl", moves)
+        (d / "free" / "summary.json").write_text(json.dumps({"score": 0.5 + 0.1 * it, "score_ci": [0.4, 0.7]}))
+    lps = plot_waits._status_module()
+    pts = plot_waits.run_points(str(tmp_path / "run"), "free", lps)
+    assert [p["iteration"] for p in pts] == [0, 1] and pts[1]["score"] == 0.6
+    out = tmp_path / "w.png"
+    table = plot_waits.plot({"run": pts}, "free", str(out))
+    assert out.stat().st_size > 10_000 and any(r.get("game_bin_own_waits") == "1" for r in table)

@@ -61,7 +61,7 @@ def read_game(path: str) -> dict | None:
     if seats is None or (end is not None and end.get("reason") == "aborted"):
         return None
     moves.sort()
-    return {"seats": seats, "fens": fens, "moves": moves}
+    return {"seats": seats, "fens": fens, "moves": moves, "result": (end or {}).get("result")}
 
 
 def game_stats(game: dict, drop_last: bool = False) -> dict:
@@ -109,7 +109,24 @@ def game_stats(game: dict, drop_last: bool = False) -> dict:
     if not drop_last:
         for team, run in runs.items():
             close(out[team_group[team]], run, team)
+    result = game.get("result")
+    for team, name in team_group.items():  # the group's game score: 1 win, 0.5 draw, 0 loss (None: no result)
+        out[name]["score"] = None if result not in ("T1", "T2", "draw") else (
+            0.5 if result == "draw" else float(result == team))
     return {"groups": dict(out), "max_gap": max_gap, "repeats": repeats, "moves": len(game["moves"])}
+
+
+def per_game(paths: list[str]) -> list[dict]:
+    """One row per played game: {group: {"own": own-wait streaks of 2+, "streaks2": streaks of 2+, "moves", "score"}}."""
+    rows = []
+    for p in paths:
+        game = read_game(p)
+        if game is None:
+            continue
+        st = game_stats(game)
+        rows.append({name: {"own": g["own"], "streaks2": g["own"] + g["opp"], "moves": g["moves"], "score": g["score"]}
+                     for name, g in st["groups"].items()})
+    return rows
 
 
 def summarize(paths: list[str], max_n: int, drop_last: bool) -> dict:

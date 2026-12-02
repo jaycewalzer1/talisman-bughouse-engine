@@ -350,12 +350,15 @@ def test_queue_all_runs_dry_from_the_checked_build(checks):
                    'echo "rescore DRY_RUN=$DRY_RUN dep=${SBATCH_DEPENDENCY:-}"'))
     assert r.returncode == 0, r.stdout + r.stderr
     assert f"checks: {d} passed" in r.stdout and "shared build 5555" in r.stdout
-    assert "budget: caps 130 + 130 + 1000 + rescore ~21 + reserve 30 = 1311 of 6700 spendable" in r.stdout
-    for run, n in (("strength1", 2), ("time1", 2), ("combined1", 14)):
+    assert "budget: caps 130 + 130 + 1000 + 1000 + rescore ~21 + reserve 30 = 2311 of 6700 spendable" in r.stdout
+    for run, n in (("strength1", 2), ("time1", 2), ("combined1", 14), ("combinedvo", 14)):
         chain = chain_lines(r.stderr, run)
         assert len(chain) == n, (run, len(chain))
     assert "lb_" not in r.stderr  # no build: all three wait on the checked one
     assert "MAX_ITER=25 " in chain_lines(r.stderr, "combined1")[0]
+    # trained against the original: 19 of 20 segments vs fixed it13 (rl-loop keeps one self-play segment)
+    assert "--league-shares 0.05,0,0.95 " in chain_lines(r.stderr, "combinedvo")[0]
+    assert "--league-shares 0.5,0,0.5 " in chain_lines(r.stderr, "combined1")[0]
     assert "gpu_hours 1000" in r.stdout and "rescore DRY_RUN=1 dep=afterok:5555" in r.stdout
 
 
@@ -365,7 +368,9 @@ def test_queue_all_runs_refusals(checks):
     assert r.returncode == 1 and "have not all passed" in r.stderr
     (d / "parity.result").write_text("PASS\tparity\t60\tx\n")
     r = checks.run(QUEUE_ALL, DRY_RUN=1, CHECKS_DIR=d, BUDGET_SPENDABLE=1000)
-    assert r.returncode == 1 and "1311 GPU-hours needed, 1000 spendable" in r.stderr
+    assert r.returncode == 1 and "2311 GPU-hours needed, 1000 spendable" in r.stderr
+    r = checks.run(QUEUE_ALL, DRY_RUN=1, CHECKS_DIR=d, BUDGET_SPENDABLE=1000, V_HOURS=0)
+    assert r.returncode == 1 and "1311 GPU-hours needed, 1000 spendable" in r.stderr  # V_HOURS=0: no combinedvo
     (d / "pin.txt").write_text("0" * 40 + "\n")
     r = checks.run(QUEUE_ALL, DRY_RUN=1, CHECKS_DIR=d, BUDGET_SPENDABLE=6700)
     assert r.returncode == 1 and "check again" in r.stderr

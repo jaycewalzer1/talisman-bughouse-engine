@@ -114,7 +114,7 @@ def test_the_trend_of_a_time_first_run_reads_the_free_arm(tmp_path):
     assert t["overall"]["d"] == pytest.approx(0.05) and t["overall"]["from"] == "start" and t["steady"] is True
     assert t["guard"]["arm"] == "equal" and t["guard"]["d"] == 0 and t["guard"]["drop"] is False
     assert t["rows"][1]["vs_incumbent"]["d"] == 0.01 and t["rows"][3]["promoted"] is False
-    text = run(LEAGUE_STATUS, str(root), "--no-decide").stdout
+    text = run(LEAGUE_STATUS, str(root), "--no-decide", "--no-streaks").stdout
     assert "  trend: free arm vs upstream-it13 per iteration (rule time_first)" in text
     assert "  gate2 rule time_first: free d - 0 SE 0.025 vs least gain 0.000 -> gain" in text
     (line,) = [x for x in text.splitlines() if x.strip().startswith("it3 ")]
@@ -219,3 +219,36 @@ def test_the_provisional_decision_under_time_first(tmp_path):
     assert g["rule"]["name"] == "time_first" and g["rule"]["min_gain"] == 0.01
     assert g["rule"]["free_d_low"] == pytest.approx(0.025)
     assert s["trend"]["rows"][1]["promoted"] is True and s["trend"]["rows"][1]["final"] is False
+
+
+def _game(path, moves):
+    """A gate2 event log: our engine (Wave2) is T1, the original (Upstream-v3) T2; T1 wins."""
+    team = {"A_white": "T1", "B_black": "T1", "A_black": "T2", "B_white": "T2"}
+    seats = {s: {"name": f"{'Wave2' if t == 'T1' else 'Upstream-v3'}-{s}-k110", "team": t} for s, t in team.items()}
+    fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR[] w KQkq - 0 1"
+    ev = [{"type": "game_start", "seq": 0, "ts": 0, "seats": seats, "fens": {"A": fen, "B": fen}}]
+    ev += [{"type": "move", "seq": i, "ts": 100 * i, "board": s[0], "seat": s} for i, s in enumerate(moves, 1)]
+    ev.append({"type": "game_end", "seq": len(ev), "ts": 99_999, "result": "T1", "reason": "checkmate"})
+    write(path, "\n".join(json.dumps(e) for e in ev) + "\n")
+
+
+def test_the_streak_table_reads_each_nets_gate_games(tmp_path):
+    root = run_folder(tmp_path, "--gate2 --gate2-rule time_first", [({"equal": [0.5, 0.5], "free": [0.5, 0.7]}, True, None)])
+    net(root, START[:16], {"equal": [0.5, 0.5], "free": [0.5, 0.5]})
+    it1 = hashlib.sha256(b"candidate 1").hexdigest()[:16]
+    # it1: board A runs 3 moves each while our B_black (on turn) waits -> one own-wait 3-streak for us
+    _game(root / "gate2" / "nets" / it1 / "free" / "part1" / "game_0001.jsonl",
+          ["B_white", "A_white", "A_black", "A_white", "A_black", "A_white", "A_black", "B_black"])
+    _game(root / "gate2" / "nets" / START[:16] / "free" / "part1" / "game_0001.jsonl",
+          ["A_white", "B_white", "A_black", "B_black"])
+    st = load().status(str(root), decide=False)
+    rows = {(r["label"], r["arm"]): r for r in st["streaks"]}
+    assert rows[("start", "free")]["streaks"]["ours"]["p_at_least"]["2"] == 0
+    s = rows[("it1", "free")]["streaks"]
+    assert s["ours"]["p_at_least"]["3"] == 0.5 and s["ours"]["multi_own_wait_share"] == 1.0
+    assert s["original"]["multi_own_wait_share"] == 0.0 and rows[("it1", "equal")]["streaks"] is None
+    assert (root / "gate2" / "nets" / it1 / "free" / "streaks.json").exists()  # merged arm: cached
+    text = run(LEAGUE_STATUS, str(root), "--no-decide").stdout
+    assert "streaks: one teammate moving n times before the partner" in text
+    (line,) = [x for x in text.splitlines() if x.strip().startswith("it1 ") and " free " in x and "|" in x]
+    assert "0.600" in line and "1.000" in line

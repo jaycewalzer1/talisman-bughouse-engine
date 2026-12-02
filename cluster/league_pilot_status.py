@@ -37,6 +37,11 @@ Exploit runs (docs/custom_engine_spec_v8_exploiters.md 7.2; rl-loop --exploit it
   gate2      the arms the net dirs have (it13 arm: equal; Fairy arm: fairy, and equal for the candidate's floor), the
              decision from stages/gate2.done's "exploit" block (target per network with range, d, SE, floor,
              beats_target), else a provisional one from `python -m hivemind.exploit decide` when it exists
+Streaks (tools/move_streaks.py, on each net's gate2 games vs upstream-it13; --no-streaks skips): per row (start = it1's
+  incumbent, then each candidate) and arm, the score, our engine's P(streak >= 2) and P(>= 3) (one teammate moving
+  that many times before the partner), ownWait (the share of our 2+ streaks where our own partner was on turn on the
+  other board, i.e. we chose to wait), the same two for the original engine in the same games (the baseline), and the
+  mean of each game's largest board ply gap. Cached as <arm>/streaks.json once the arm is merged.
 GPU-hours: sacct over full_<RUN>, sp_<RUN>, g2_<RUN>_*, tg_<RUN>, lb_<RUN>, mon_<RUN>_*, am_<RUN>_* since the run's
 first watchdog line (the watchdog's cap, cluster/full_run_watchdog.sh), against launch_settings.txt's gpu_hours; "n/a
 off-cluster" without sacct.
@@ -626,6 +631,76 @@ def fmt_trend(t: dict, rule: str, indent: str = "  ") -> list[str]:
     return out
 
 
+# ----------------------------------------------------------------------------------------------- streaks
+OURS_PREFIX = "Wave2"  # our engine's player group in the gate's games; the other group is upstream-it13 (the original)
+
+
+def arm_streaks(net_dir: str | None, arm: str) -> dict | None:
+    """tools/move_streaks.py summary of one net's arm, split into ours and the original; cached once merged."""
+    if not net_dir or not os.path.isdir(os.path.join(net_dir, arm)):
+        return None
+    cache = os.path.join(net_dir, arm, "streaks.json")
+    merged = os.path.exists(os.path.join(net_dir, arm, "summary.json"))
+    if merged and os.path.exists(cache):
+        return read_json(cache)
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    import move_streaks  # noqa: E402  (standard library only, like this script)
+
+    paths = sorted(glob.glob(os.path.join(net_dir, arm, "**", "game_*.jsonl"), recursive=True))
+    if not paths:
+        return None
+    r = move_streaks.summarize(paths, 6, False)
+    groups = r["groups"]
+    ours = next((g for n, g in groups.items() if n.startswith(OURS_PREFIX)), None)
+    orig = next((g for n, g in groups.items() if not n.startswith(OURS_PREFIX)), None)
+    pick = ("p_at_least", "multi_own_wait_share", "mean_streak", "moves")
+    out = {"games": r["games"], "board_gap_mean_max": r["board_gap_mean_max"], "merged": merged,
+           "ours": {k: (ours or {}).get(k) for k in pick}, "original": {k: (orig or {}).get(k) for k in pick}}
+    if merged:
+        try:
+            with open(cache, "w") as f:
+                json.dump(out, f, indent=1)
+        except OSError:
+            pass
+    return out
+
+
+def streak_rows(iterations: list) -> list:
+    """Rows start (it1's incumbent), it1, it2, ... with each arm's score and streaks."""
+    nets = []
+    if iterations:
+        nets.append(("start", (iterations[0].get("gate2") or {}).get("incumbent")))
+    nets += [(f"it{it['iteration']}", (it.get("gate2") or {}).get("candidate")) for it in iterations]
+    rows = []
+    for label, net in nets:
+        if not net:
+            continue
+        for arm in ARMS:
+            a = (net.get("arms") or {}).get(arm) or {}
+            rows.append({"label": label, "net": net.get("sha16"), "arm": arm, "score": a.get("score"),
+                         "streaks": arm_streaks(net.get("dir"), arm)})
+    return rows
+
+
+def fmt_streaks(rows: list, indent: str = "  ") -> list[str]:
+    out = [f"{indent}streaks: one teammate moving n times before the partner, gate2 games vs upstream-it13 "
+           "(ours | the original in the same games)",
+           f"{indent}  {'row':<6} {'arm':<6} {'games':>5} {'score':>6}  {'P>=2':>6} {'P>=3':>6} {'ownWait':>7}  |"
+           f" {'P>=2':>6} {'ownWait':>7}  {'gap':>5}"]
+    for r in rows:
+        s = r.get("streaks")
+        if not s:
+            out.append(f"{indent}  {r['label']:<6} {r['arm']:<6} {'-':>5}")
+            continue
+        o, b = s["ours"], s["original"]
+        out.append(f"{indent}  {r['label']:<6} {r['arm']:<6} {s['games']:>5} {f3(r.get('score')):>6}  "
+                   f"{f3((o.get('p_at_least') or {}).get('2')):>6} {f3((o.get('p_at_least') or {}).get('3')):>6} "
+                   f"{f3(o.get('multi_own_wait_share')):>7}  | {f3((b.get('p_at_least') or {}).get('2')):>6} "
+                   f"{f3(b.get('multi_own_wait_share')):>7}  {f3(s.get('board_gap_mean_max')):>5}"
+                   + ("" if s.get("merged") else "  (running)"))
+    return out
+
+
 # ----------------------------------------------------------------------------------------------- GPU-hours
 def cap_since(root: str, cap: str | None = None) -> str:
     """Where the watchdog counts the cap from: the newest watchdog line naming this cap ("cap <cap> GPU-hours from
@@ -685,7 +760,7 @@ def gpu_hours(root: str, run: str, cap: str | None = None) -> dict:
             "since": since}
 
 
-def status(root: str, decide: bool = True, show_trend: bool = False) -> dict:
+def status(root: str, decide: bool = True, show_trend: bool = False, streaks: bool = True) -> dict:
     root = root.rstrip("/")
     run = os.path.basename(root)
     st = settings(root)
@@ -712,6 +787,8 @@ def status(root: str, decide: bool = True, show_trend: bool = False) -> dict:
     if show_trend or out["gate_rule"] != "sum":  # off sum (or asked): the judged arm's trend (default output as before)
         out["trend"] = trend(out["iterations"], judged_arm(out["gate_rule"], exploit),
                              guard="equal" if out["gate_rule"] == "time_first" and not exploit else None)
+    if streaks and not exploit:
+        out["streaks"] = streak_rows(out["iterations"])
     return out
 
 
@@ -819,6 +896,8 @@ def format_text(st: dict) -> str:
             out.append(f"  gate2 {fmt_rule(g['rule'])}")
     if st.get("trend"):
         out += fmt_trend(st["trend"], st.get("gate_rule", "sum"))
+    if st.get("streaks"):
+        out += fmt_streaks(st["streaks"])
     return "\n".join(out)
 
 
@@ -829,8 +908,9 @@ def main(argv=None) -> int:
     ap.add_argument("--no-decide", action="store_true", help="skip the provisional hivemind.gate2 decide")
     ap.add_argument("--trend", action="store_true",
                     help="the judged arm's per-iteration trend table also under the sum rule (always shown off sum)")
+    ap.add_argument("--no-streaks", action="store_true", help="skip the streak table (tools/move_streaks.py)")
     args = ap.parse_args(argv)
-    st = status(args.run_root, decide=not args.no_decide, show_trend=args.trend)
+    st = status(args.run_root, decide=not args.no_decide, show_trend=args.trend, streaks=not args.no_streaks)
     print(json.dumps(st, indent=1) if args.json else format_text(st))
     return 0
 
