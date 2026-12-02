@@ -371,8 +371,69 @@ boards, weight W on every source (only search rows have labels). The trainer wri
 lacks one, or `python -m hivemind.distill.opp_reply labels DIR...` does it beforehand. A dir without seat rows or
 a state dump stops the trainer with a message.
 
-Not built: a stored prior in HDST (it would need an engine format change); end-of-game pocket/material aux heads
-(rank 7's second half).
+Not built (in this section's Python round): end-of-game pocket/material aux heads (rank 7's second half). The
+stored prior now exists on the engine side, below.
+
+### 10.1 Stored search prior: HDST v4 (engine, `selfplay`/`reanalyse --record-prior`)
+
+Engine C++ (fork `engine/`, 2026-12-01). Off by default: without `--record-prior true` every chunk is HDST v2,
+byte for byte as before (checked: a 2-game one-worker self-play run, old and new binary, identical `.dst`, PGN
+and seat clocks; with the flag the games are also identical, only the chunk grows).
+
+**Switch.** `hivemind selfplay --record-prior <bool>` (default false; needs `--distill-output`, refused
+otherwise) and `hivemind reanalyse --record-prior <bool>` (default false). Self-play stores it for the learner
+team's records only (league opponent records are not written anyway). Field: `SelfPlayConfig::recordPrior`,
+which sets `SearchParams::RuntimeConfig::keepNetworkPriors` for those searches.
+
+**What the prior is.** For each board the team is on turn on, the network's prior of every root action as the
+search made it: softmax of the policy logits at the engine's policy temperature (`PolicyTemperaturePermille`,
+default 1.0 for self-play), with the wait-head offset added to the pass logit when `--wait-head true` and the
+network has the output. It is taken before anything search adds on top: Dirichlet root noise, plan carry, the
+hybrid pass floor and the enhanced-checks floor are NOT in it. It is a per-board distribution (joint priors are
+products of the two board priors; the joint-factor pool's residual is not in it). For a root reused from an
+earlier search (tree reuse, team tree reuse), it is the prior the node got when it was expanded (same network,
+same position). A one-edge proof root (mate/loss proof) keeps none: such a record has `hasPrior` 0.
+
+**Record/field contract (HDST v4).** Same header as v2 (`"HDST"`, u32 version = **4**, u32 planes, u64 N, u64
+P), then the whole v2 body unchanged (planeBits .. policyProbability), then:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `hasPrior` | u8[N] | 1: this record's policy entries carry its root prior; 0: no prior (proof root, a fast playout-cap record without a policy, or a record written without one) |
+| `prior` | f16[P] | parallel to `policyProbability`: the same records, boards (A then B) and entries in the same order, so entry j of `prior` is the prior of the move whose index is `policyIndex[j]`. 0 for every entry of a record with `hasPrior` 0 |
+
+* A chunk is written as v4 exactly when at least one of its records has a prior; otherwise it is v2. A reader
+  must accept both in one directory.
+* The entries are the policy target's: every legal move the policy can represent, then the pass, per board on
+  turn (`distill::policy_actions`). A move the root had no prior for is 0. So per board the prior sums to 1 up
+  to f16 rounding (measured 0.9997 to 1.0002 on a probe run); renormalise per board before a KL if exactness
+  matters.
+* Board not on turn: `policyCount` 0, no entries, nothing stored.
+* Surprise weight input: KL(target || prior) per board over the entries, target = `policyProbability`, prior =
+  `prior`, both read from the same offsets. (Probe run, untrained input-dependent net, 64 nodes: mean KL 0.81.)
+* The engine itself reads v2 and v4 (checkpoints, `reanalyse --source-dst`), never v3 or a Python-side v5.
+* Code: `engine/src/tools/distill_data.{h,cc}` (layout), `tools/root_record.cc` `attach_prior`,
+  `Agent::root_network_priors`, `Node::network_priors`. Tests: `engine/tests/test_strength_extras.cc`
+  (`RecordPriorChunk.*` round trip and byte count, `RecordPriorSelfPlay.*` end to end,
+  `StrengthExtras.KeepingNetworkPriors*` / `NetworkPriorsComeBefore*`: keeping them changes no search, and
+  noise and the checks floor do not reach them).
+
+**HDST v5 (fork Python only; the engine never reads or writes it).** `hivemind.distill.timing.attach_timing` turns
+a v2 chunk into v3 by adding the wide timing block, and a v4 chunk into **v5**. v5 is the whole v3 layout: the same
+header with u32 version = **5**, the v2 body, then the v3 timing block. After that comes the same v4 tail, `hasPrior`
+u8[N] then `prior` f16[P], and the prior stays last. `attach_timing` leaves chunks that are already v3 or v5 alone.
+`hivemind.distill.data` constants:
+
+- `PRIOR_VERSION` 4, `TIMED_PRIOR_VERSION` 5.
+- `PRIOR_VERSIONS` (4, 5), `TIMED_VERSIONS` (3, 5).
+
+`read_chunk` gives v4/v5 chunks `has_prior` [N] bool and `prior_probability` [P] float16. Other versions get neither
+key, so a directory may mix v2-v5.
+
+**Trainer side (fork `771473d`).** rl-loop `--record-prior` adds `selfplay --record-prior true` to every
+non-validation segment. rl-loop refuses it with `--search-balance` and with `--think-labels`, because the labels'
+reanalyse would rewrite the records. With `--surprise-weight W`, the trainer also gets `--surprise-stored-prior`: it
+uses the record's stored prior where every board on turn has one, and the recomputed prior otherwise.
 
 ## 11. The two runs: strength1 and time1 (launchers, engine wait head in the loop)
 
@@ -478,3 +539,214 @@ by the user: at the launchers' default 0, a candidate with no effect promotes ab
 lineage would be noise; at 1 the false-promotion rate is about 16%. A real +0.02 gain at SE 0.03 promotes only about
 a third of the time, so an unpromoted iteration is not evidence of no gain; read the status trend's d and SE.
 Budget: 130 + 130 GPU-hour caps plus ~21 for the rescore.
+
+## 12. PACE build checks, the combined run, the SPRT wrapper (2026-12-01)
+
+Built for PACE but not run there yet (PACE was not reachable). Everything below was tested locally with `DRY_RUN=1`
+and the fake Slurm (`tests/cluster/test_build_checks.py`). The other agents' new option names are provisional; they
+sit in one variables block at the top of `cluster/queue_build_checks.sh` and `cluster/launch_combined_run.sh` (12.5).
+
+### 12.1 Build checks: `cluster/queue_build_checks.sh`
+
+One command on PACE, from the repo root, with no job of yours queued (`ALLOW_BUSY=1` overrides). It pulls `custom-engine`,
+moves the fork to the pin (`cluster/wave2_engine.ref`), widens it13 if needed, and submits one build and the checks.
+Every check job waits on the build with `afterok` and `--kill-on-invalid-dep=yes`. Each check writes one line
+`STATUS<TAB>check<TAB>seconds<TAB>detail` to `runs/build_checks/<stamp>/<check>.result` (`cluster/build_check.sbatch`).
+
+```
+DRY_RUN=1 bash cluster/queue_build_checks.sh            # every sbatch line, the mini launches, the estimate
+bash cluster/queue_build_checks.sh                      # on PACE
+python3 cluster/build_checks_status.py                  # the newest round: one row per check, exit 0/1/2
+python3 cluster/build_checks_status.py runs/build_checks/<stamp> --core   # the verdict without feature_* lines
+```
+
+| Check | Job | What passes | GPU-h (est.) |
+|---|---|---|---|
+| build | `bc_build` (4 h, 64 GB) | `cluster/build.sh` (stock, clock, upstream, wave 2; the wave 2 ctest with retries, wave 2 and upstream parity vs ONNX Runtime) and `cluster/build_sp1.sh`; the ctest summary lines go into the detail | 2 |
+| wait_head | `bc_wait_head` | `think_gain_check.sbatch WAIT_PROBE=1 WAIT_FP16=1` on build-sp1 (TensorRT): think head, zero-wait = it13, the random wait probe vs ONNX Runtime, UseWaitHead applies it. New `WAIT_FP16=1`: `wait.onnx` and `wait-probe.onnx` are converted to all-FP16 ONNX with the engine's own `engine/scripts/convert_onnx_fp16.py`, so the engine takes its "already FP16; skipping conversion" path with a `wait` output. The same comparison then runs on them, with the probe's offsets checked against ONNX Runtime on the FP32 probe (`--wait-reference`) | 1 |
+| parity | `bc_parity` | `cluster/engine_parity.py compare` (new): the raw network output from the UCI `policy` command (value, WDL, every prior; no search) at default options on the real it13 network, for the 4-worker build-ninja, the 1-worker build-sp1 and stock upstream. Each binary gets its own copy of the model, so its own TensorRT plan. Passes when every binary is bit-exact with the first (`PARITY_TOL=0`). A plan built for another profile count may differ in the last bits. If so, the detail gives the max diff | 0.5 |
+| selfplay_bench | `bc_selfplay_bench` | `real_selfplay_bench.sbatch` (real rules, pace, wide net). Games per GPU-hour go into the detail and are appended to `runs/budget/real_selfplay_rate.tsv`. The status tool prints `gpu_budget.py --rate-per-hour-r R` | 1.5 |
+| twin_m | `bc_twin_m` | `twin_m_probe.sbatch` ran; `ratio_to_base` and `within_bar` are reported, not judged | 1 |
+| hoarding | `bc_hoarding` (5 h) | `HOARD_PAIRS` (50) pairs at 60 s under real rules: it13 widened in our engine (real-rules options, k 110) vs stock upstream-it13, then `tools/hoarding_diagnosis.py`. The drop rates of both sides go to `hoarding/reference.json`: the real-rules reference that critique 17 asks for | 3 |
+| sprt | `bc_sprt` (CPU, 8 h) | `cluster/sprt_repeat.sh` on it13 widened vs itself, real rules, `SPRT_PART_PAIRS=10 SPRT_MAX_GAMES=40` (2 parts): passes when the harness decides (bound or cap) and writes `decision.json` | 1.5 |
+| mini_strength | strength1 launcher, RUN `bc<stamp>_s` | 1 iteration, plus the engine self-play features via `SELFPLAY_ENGINE_ARGS` (variance-scaled cpuct, first-visit enhanced checks, playout cap, forced playouts) and `--record-prior --surprise-weight 0.5` (EXTRA). rl-loop refuses both kinds with think labels | 8 |
+| mini_time | time1 launcher, `bc<stamp>_t` | 1 iteration (think check with the wait probe) | 9 |
+| mini_combined | combined launcher, `bc<stamp>_c` | 1 iteration, `--train-heads all` + wait + think, KL anchor, surprise weighting (recomputed prior) and the final material head, human data only if `FICS_DATA` exists (else `human_data.result` is SKIP) | 9 |
+| **total** | | | **about 36.5** |
+
+Mini runs: `ITERS=1 GAMES_PER_ITER=200 SEGMENT_GAMES=100 WORKERS=1 CHAIN=1 VAL_GAMES=50 MATCH_GAMES=40 GATE2_GAMES=40
+GATE2_PARTS=1 GATE2_PROMOTE_Z=1 GPU_HOURS=10` (each watchdog stops its mini at 10), `BUILD_ID` = the check build.
+Each mini gets a CPU result job (`bc_mini_*`). It waits `afterany` on the chain and passes when `rl-it1` has
+`iteration.done` and every expected flag shows up in a marker under `rl-it1` (stage markers, segment markers).
+A 1-iteration gate at 20 pairs shows the plumbing works, not strength.
+Before the minis are queued, the script asks the pin's rl-loop about every feature. Engine flags are checked
+against `hivemind.trainer_extras.SELFPLAY_ALLOWED`, trainer flags against `rl-loop --help`. A feature the pin lacks
+is left out of its mini and gets `feature_<name>.result` FAIL "not in the pin". `--core` judges the round without
+those lines, because the runs switch features on only by name.
+
+The build check is the build that the runs below use: `cluster/build_checks_status.py DIR --build-id` prints it.
+
+### 12.2 The combined run: `cluster/launch_combined_run.sh` (RUN `combined1`)
+
+The "final large run" is a thin wrapper over `launch_real_pilot.sh`, like strength1 and time1. It runs real rules,
+WIDE, pace, and league `--league-shares 0.5,0,0.5` with the fixed opponent it13 widened. The known gap is unchanged:
+that it13 plays inside our engine. The settings:
+
+- `--train-heads all --wait-head --engine-wait-head true`.
+- Think labels and policy, `--think-timing`, and the `tg_` check with `WAIT_PROBE=1`.
+- KL anchor `--kl-anchor-weight 0.05` (`KL_ANCHOR`, `KL_ANCHOR_MODEL`).
+- `GATE2_PROMOTE_Z=1`.
+- `CAP_CANCEL_RUNNING=1`, `EQUAL_FLOOR=relative`.
+
+**Gate rule.** The fork's `gate2.py` has four rules:
+
+- `sum`: no promote z, and the plan says never use it.
+- `equal_first`.
+- `sprt`: the plan says not per iteration.
+- `time_first`: judges the free arm.
+
+None is "no equal drop and both arms judged" as a new rule needs to be. `equal_first` already does it. With
+`--gate2-promote-z 1`, a candidate promotes only if the equal arm's d - 1 SE >= 0, so it cannot promote on an equal
+drop. The free arm (time policy) blocks on a significant drop or too few pairs (`_free_blocks`). That is the same way
+`time_first` guards its equal arm. So the run uses `equal_first` and no fork change.
+
+**Anchors and stop rules (strength plan P4).** The watchdog gets these settings:
+
+- `ANCHORS=upstream-it13`, `ANCHOR_EVERY=5`, `ANCHOR_GAMES=400` (200 pairs), `ANCHOR_PARTS=2`, at 120 s.
+- `ANCHOR_RULES=real`: new in `launch_anchor_match.sh`, which so far played v3 only. It is recorded in
+  `config.json`, and mixing rules is refused.
+- `ANCHOR_STOP=1`: new in `full_run_watchdog.sh`, `cluster/anchor_stop_rule.py`.
+
+The stop rules:
+
+| P4 rule | Where |
+|---|---|
+| 3 anchor reads in a row not above the best | watchdog `ANCHOR_STOP=1`: stops the run as at the cap; the reason goes to `anchors/STOP_RULE` |
+| one read > 0.06 below the best: revert to the best net | watchdog stops the run and names the iteration to revert to; **the revert itself is by hand** (rl-loop has no "generator = itK") |
+| hoarding drop rate below the it13 reference | **not in the watchdog**: compare `tools/hoarding_diagnosis.py` on an anchor match with `runs/build_checks/<stamp>/hoarding/reference.json` by hand |
+| hard GPU cap | watchdog `GPU_HOURS` (as before) |
+| never `sum`, not `sprt` per iteration | the launcher fixes `equal_first` |
+
+`ANCHOR_READS=0` turns off the anchors and both anchor rules. The mini check uses that setting. The anchors play
+without the wait head: they take the 100 ms match's engine options, and the tournament has no wait-head option.
+
+**Parameters.**
+
+- `ITERS` (3; 25 with `LONG=1`), `GAMES_PER_ITER` (10000), `WORKERS` (3), `SEGMENT_GAMES` (500), `CHAIN` (ITERS/2 + 1).
+- `GPU_HOURS` (130). Over 150 is refused unless `LONG=1`, which allows up to 3600.
+- `EXTRA_ON`: a space-separated list from `cpuct_factor first_visit_checks playout_cap forced_playouts record_prior
+  surprise aux_heads human_data` (`HUMAN_DATA` must exist).
+- `EXTRA`: rl-loop flags. It is refused for anything the run fixes or any feature's flags.
+
+The engine features (the first four) reach self-play through rl-loop `--selfplay-engine-args`. WAVE2_EXTRA is split
+on whitespace and cannot carry that flag, so `cluster/wave2_iterate.sbatch` now takes `SELFPLAY_ENGINE_ARGS` and
+passes it as one argument to the main job and the workers. Unset means nothing changes. **At forks `5fcfb5b` to `771473d`,
+rl-loop refuses `--selfplay-engine-args` and `--record-prior` with `--think-labels`** (`771473d`). The combined run
+has think labels, so the launcher refuses those five features unless `SELFPLAY_WITH_THINK=1` (set it once the fork
+allows that). Until then, they are tested only in `mini_strength` and cannot be on in combined1. `SELFPLAY_ENGINE_ARGS` is not recorded
+in `launch_settings.txt`, so a `RESUME=1` relaunch must set it again.
+
+```
+DRY_RUN=1 BUILD=1 bash cluster/launch_combined_run.sh                                  # print everything
+LONG=1 GPU_HOURS=1000 BUILD_ID=<bc_build id> EXTRA_ON="surprise" bash cluster/launch_combined_run.sh
+python3 cluster/league_pilot_status.py runs/full/combined1                             # equal-arm trend
+python3 cluster/anchor_stop_rule.py runs/full/combined1 --verbose                      # the anchor reads and rules
+```
+
+Cost: about 40 GPU-h an iteration (league1's rate with league and think labels, plus anchors ~11 GPU-h every 5
+iterations), so 1000 GPU-h buys about 22-25 iterations. The real-rules self-play rate from `selfplay_bench` will
+replace this estimate.
+
+### 12.3 `cluster/sprt_repeat.sh`
+
+This script calls `cluster/sprt_match.sh OUT CAND CTRL` again and again until `OUT/done`, which the harness writes
+at an LLR bound or at its `SPRT_MAX_GAMES` cap. Every `SPRT_*` setting passes through. The wrapper has three settings:
+
+- `SPRT_REPEAT_INTERVAL`: 600 s between calls.
+- `SPRT_REPEAT_MAX_HOURS`: 48. When it runs out, the wrapper exits 3, undecided.
+- `SPRT_REPEAT_MAX_FAILS`: 3 harness failures in a row exit 1.
+
+```
+bash cluster/sprt_repeat.sh runs/h2h/x CAND.onnx CTRL.onnx                    # loops here (screen/tmux on a login node)
+SPRT_REPEAT_SBATCH=1 bash cluster/sprt_repeat.sh runs/h2h/x CAND.onnx CTRL.onnx   # as a CPU job sprtw_<label>
+DRY_RUN=1 bash cluster/sprt_repeat.sh runs/h2h/x CAND.onnx CTRL.onnx          # one DRY_RUN harness call
+```
+
+### 12.4 Everything from one build: `cluster/queue_all_runs.sh`
+
+After the checks pass, this queues four things from the check build (`BUILD_ID`, no pull, no checkout move, no
+rebuild):
+
+- strength1: `S_HOURS` 130, z 1.
+- time1: `T_HOURS` 130, z 1.
+- combined1: `LONG=1`, `C_HOURS` 1000, `C_ITERS` 25, `C_EXTRA_ON`, default none. Name only features whose checks
+  passed.
+- The real-rules rescore: ~21 GPU-h. A `runs/rescore_real` left by build 16313766 is moved aside first.
+
+The script refuses in three cases:
+
+- `build_checks_status.py --core` is not PASS.
+- The round's `pin.txt` is not the current pin.
+- The caps plus the 30 GPU-h final-match reserve exceed the spendable GPU-h from `gpu_budget.py --split
+  it13=0,fairy=0,reserve=30 --json`. `BUDGET_SPENDABLE=N` overrides that figure.
+
+The budget at the defaults is 130 + 130 + 1000 + 21 + 30 = 1311 GPU-h, and the checks' ~37 are already spent by
+then. That fits the ~6,700 left. `NO_CHECKS=1` builds instead, as `queue_time_strength.sh` does (strength1 `BUILD=1`,
+the others `BUILD_FROM=strength1`).
+
+```
+python3 cluster/build_checks_status.py --core
+DRY_RUN=1 BUDGET_SPENDABLE=6700 bash cluster/queue_all_runs.sh
+bash cluster/queue_all_runs.sh                         # C_EXTRA_ON="surprise aux_heads" to add passed features
+```
+
+### 12.5 Option names (reconcile in the two blocks)
+
+The other agents committed while this was built: fork `66da011`, `5fef985`, `771473d`, and main `6a48b4a`. The
+names below match fork `771473d`. Two items are still guesses and are marked TODO in the blocks.
+
+| Feature | Flags used here | Status at fork `771473d` |
+|---|---|---|
+| cpuct factor (rank 12) | engine `--variance-scaled-cpuct true --variance-cpuct-scale 0.85` | engine flags (`5fef985`), in rl-loop's `--selfplay-engine-args` allowlist (`771473d`) |
+| first-visit enhanced checks (rank 11) | engine `--enhanced-checks 0.1 --enhanced-checks-first-visit true` | same |
+| playout cap (rank 2) | engine `--deep-fraction 0.125 --deep-multiplier 4` | allowlisted (`366ad78`) |
+| forced playouts (rank 9) | engine `--forced-playouts-k 2 --policy-target-pruning true` | allowlisted |
+| record-prior (rank 6, stored prior) | rl-loop `--record-prior` (with `--surprise-weight` the trainer gets `--surprise-stored-prior`) | exists (`771473d`) |
+| surprise weighting (rank 6) | rl-loop `--surprise-weight 0.5` | exists (`a6745b8`) |
+| pocket/material aux head (rank 7b) | rl-loop `--final-material-head --final-material-weight 0.1` | exists (`771473d`) |
+| human data (rank 10) | rl-loop `--human-data FICS_DATA --human-weight 0.1` | exists; **TODO**: `FICS_DATA` default `runs/human/fics` is a guess at the PACE location |
+| engine features with think labels | `SELFPLAY_WITH_THINK` (0) | **TODO**: rl-loop refuses `--selfplay-engine-args` and `--record-prior` with `--think-labels` at `771473d`; set 1 once that changes |
+
+So with think labels on, combined1 can take `surprise`, `aux_heads` and `human_data`. The four engine features and
+`record_prior` are checked in `mini_strength`, which has no think labels, and cannot be on in combined1 yet.
+
+### 12.6 What was run here
+
+- `tests/cluster/test_build_checks.py`: 44 tests, all pass. They cover dry runs, the fake Slurm, refusals, the status
+  tool, the mini marker check, `engine_parity.py compare` with fake engines, `sprt_repeat.sh`, the anchor rules, the
+  watchdog's `ANCHOR_STOP` and `ANCHOR_RULES=real`.
+- `engine_parity.py compare` on this Mac: `build-x8` (4 workers) against `build-x8-1w` (1 worker), it13, 8 positions,
+  ONNX Runtime. The result was 8/8 bit-exact. Stock upstream is not built here.
+- `think_gain_check.sbatch WAIT_PROBE=1 WAIT_FP16=1` on `build-x8` (ONNX Runtime), 10 positions. All eight earlier
+  checks passed, and so did the FP16 conversion. `wait_fp16_compare` FAILED here because this ONNX Runtime build
+  refuses FP16 networks: "Rebuild with -DHIVEMIND_ORT_FP16=ON". The FP16 path with a `wait` output is first exercised
+  on TensorRT, by `bc_wait_head`.
+- The main suite, `.venv/bin/python -m pytest -q arena/tests tests/cluster`: 844 passed, 12 skipped, 2 failed, 248 s.
+  The two failures are `arena/tests/test_decide_full_run.py::test_launch_full_run_dry_run_chain` and
+  `tests/cluster/test_tune.py::test_tune_match_dry_run_prints_the_final_match_settings_and_creates_nothing`. Both are
+  refused because the fork checkout is at `771473d`, which has other engine code than the pin `5fcfb5b`. That comes
+  from the other agents' fork commits, not from this round. They pass again once the pin is bumped or the checkout is
+  back at the pin.
+
+**Not done: the gate's search options.** A run that sets engine search options for self-play
+(`--selfplay-engine-args`) still plays its gate2 arms with the arena's defaults. `gate2_match.sh` copies only the
+`WAVE2_FLAGS` from `wave2.json`, and `hivemind.gate2 wave2-json` does not record `--selfplay-engine-args`. Wiring it
+needs three things:
+
+- Map the engine's float flags to the arena's permille options, e.g. `--variance-cpuct-scale 0.85` ->
+  `variance_cpuct_scale_permille` 850.
+- Have the incumbent's arms use the same options, or the gate measures search settings rather than the network.
+- Get the fork's wave2-json to record them.
+
+So it was not straightforward and is left open. The question does not arise for combined1 or time1, because their
+think labels rule out `--selfplay-engine-args`.
