@@ -30,8 +30,10 @@ FP16="$MODELS/hivemind-it04-crossboard-risev33-loss1.556-p82.0.onnx"
  # CPU with native-arch code off, and passes on the login nodes, so it is skipped here.
  # Other tests give a search a wall-clock deadline (120 to 800 ms) and expect it to finish its proof. Which of those
  # miss varies with the node (two missed in job 15488611 that passed in 15456719), so a failed test gets three tries.
+ # RootLossScanRejectsWaitingBishopSkewerQueenFeed and DetectsKnightCaptureFeedAfterBc6 (800 ms proof deadlines) missed
+ # all three tries in check job 16460120 (CPU load 7) and passed in 16456975, code unchanged: skipped as stopwatch checks.
  ctest --test-dir build-ninja --output-on-failure --repeat until-pass:3 \
-   -E '^EngineTest\.RootMateScanStopsAtItsDeadline$')
+   -E '^EngineTest\.(RootMateScanStopsAtItsDeadline|RootLossScanRejectsWaitingBishopSkewerQueenFeed|DetectsKnightCaptureFeedAfterBc6)$')
 
 # The custom-engine loop (iterate.sh, selfplay.sbatch, think_labels.py: --binary hivemind-clock) runs the clock build:
 # 44 planes per board (spec v3: v2 plus the diagonal clock plane), think_gain output. Under TensorRT it loads only
@@ -42,7 +44,7 @@ FP16="$MODELS/hivemind-it04-crossboard-risev33-loss1.556-p82.0.onnx"
    -DHIVEMIND_NATIVE_ARCH=OFF
  cmake --build build-clock --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
  ctest --test-dir build-clock --output-on-failure --repeat until-pass:3 \
-   -E '^EngineTest\.RootMateScanStopsAtItsDeadline$')
+   -E '^EngineTest\.(RootMateScanStopsAtItsDeadline|RootLossScanRejectsWaitingBishopSkewerQueenFeed|DetectsKnightCaptureFeedAfterBc6)$')
 
 # The v3 clock network (models/ is not in git): it04's checkpoint widened by make_clock_net.py (default --planes 44).
 CLOCK_V3="$MODELS/hivemind-clock-v3-fp32.onnx"
