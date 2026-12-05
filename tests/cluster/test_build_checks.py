@@ -258,7 +258,7 @@ def test_build_check_mini_reads_the_markers(tmp_path):
     r = subprocess.run(["bash", CHECK], env=env, capture_output=True, text=True, cwd=REPO)
     assert r.returncode == 1 and (d / "mini_strength.result").read_text().startswith("FAIL\tmini_strength\t")
     (st / "iteration.done").write_text("{}")
-    (st / "train.done").write_text(json.dumps({"heads_trainer_args": "--train-heads strength"}))
+    (st / "train.done").write_text(json.dumps({"heads_trainer_args": ["--train-heads", "strength", "--pass-anchor-weight", "1.0"]}))
     (st / "gate2.done").write_text(json.dumps({"reason": "no equal gain [equal_first]: ..."}))
     r = subprocess.run(["bash", CHECK], env=env, capture_output=True, text=True, cwd=REPO)
     assert r.returncode == 1 and "no marker carries: --forced-playouts-k" in (d / "mini_strength.result").read_text()

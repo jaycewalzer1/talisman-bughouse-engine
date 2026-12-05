@@ -154,14 +154,29 @@ mini|mini_*)
   [ "$DRY_RUN" = 1 ] && { echo "DRY_RUN $CHECK: read $ROOT/runs/rl-it1 for: ${EXPECT:-}"; exit 0; }
   it="$ROOT/runs/rl-it1"
   [ -f "$it/stages/iteration.done" ] || result FAIL "no $it/stages/iteration.done (rl-loop.log: $ROOT/runs/rl-loop.log)"
-  missing=()
-  IFS='|' read -r -a want <<<"${EXPECT:-}"
-  for flag in "${want[@]}"; do
-    [ -n "$flag" ] || continue
-    grep -rqF --include='*.done' --include='*.json' --include='*.txt' -- "$flag" "$it" 2>/dev/null || missing+=("$flag")
-  done
+  # markers keep args as JSON lists (["--train-heads", "time"]), so join each list before matching "--train-heads time"
+  missing=$($PY - "$it" "${EXPECT:-}" <<'EOF'
+import json, pathlib, sys
+it, want = pathlib.Path(sys.argv[1]), [w for w in sys.argv[2].split("|") if w]
+texts = []
+def walk(v):
+    if isinstance(v, list):
+        if all(isinstance(x, str) for x in v): texts.append(" ".join(v))
+        for x in v: walk(x)
+    elif isinstance(v, dict):
+        for x in v.values(): walk(x)
+    elif isinstance(v, str): texts.append(v)
+for p in it.rglob("*"):
+    if p.suffix not in (".done", ".json", ".txt") or not p.is_file(): continue
+    raw = p.read_text(errors="replace")
+    texts.append(raw)
+    try: walk(json.loads(raw))
+    except ValueError: pass
+print(" ".join(w for w in want if not any(w in t for t in texts)))
+EOF
+  ) || result FAIL "marker scan failed"
   gate=$($PY -c 'import json, sys; g = json.load(open(sys.argv[1])); print(g.get("reason", "")[:120])' "$it/stages/gate2.done" 2>/dev/null)
-  [ "${#missing[@]}" -eq 0 ] && result PASS "it1 done; markers carry: ${EXPECT//|/, }; gate: ${gate:-no gate2.done}"
-  result FAIL "it1 done but no marker carries: ${missing[*]}" ;;
+  [ -z "$missing" ] && result PASS "it1 done; markers carry: ${EXPECT//|/, }; gate: ${gate:-no gate2.done}"
+  result FAIL "it1 done but no marker carries: $missing" ;;
 *) echo "unknown CHECK $CHECK" >&2; exit 2 ;;
 esac

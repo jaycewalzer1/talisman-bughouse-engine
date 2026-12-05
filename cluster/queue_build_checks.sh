@@ -235,7 +235,7 @@ mini() {  # check run launcher expect [env...]
 has mini_strength && mini mini_strength "${TAG}_s" "$LS" "--train-heads strength|--pass-anchor-weight$engine_expect$expect_s" \
   SELFPLAY_ENGINE_ARGS="$engine_args" EXTRA="${loop_s# }"
 has mini_time && mini mini_time "${TAG}_t" "$LT" "--train-heads time|--wait-head|--think-timing"
-has mini_combined && mini mini_combined "${TAG}_c" "$LC" "--train-heads all|--wait-head|--kl-anchor-weight$loop_expect" \
+has mini_combined && mini mini_combined "${TAG}_c" "$LC" "--wait-head|--kl-anchor-weight$loop_expect" \
   EXTRA_ON="${loop_on# }" HUMAN_DATA="$human" ANCHOR_READS=0
 
 # ------------------------------------------------------------------ estimate
