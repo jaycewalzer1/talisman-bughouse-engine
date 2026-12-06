@@ -195,6 +195,9 @@ if [ -x "$W2PY" ]; then
     echo "refused: rl-loop at $(git -C "$W2" rev-parse --short HEAD) lists no ${lacking[*]} (EXTRA_ON $EXTRA_ON)" >&2
     exit 1
   fi
+  if [ -n "$blocked" ] && [ "$SELFPLAY_WITH_THINK" = 1 ] && grep -qF -- "--think-forward-extras" <<<"$help"; then
+    feat_loop="$feat_loop --think-forward-extras"
+  fi
 else
   [ "$DRY_RUN" = 1 ] || { echo "$W2PY missing: cannot check rl-loop's flags" >&2; exit 1; }
   echo "DRY_RUN warning: $W2PY missing, rl-loop's flags not checked" >&2

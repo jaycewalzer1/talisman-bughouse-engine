@@ -259,10 +259,13 @@ if [ "$BALANCE" = 1 ]; then
   [ -n "${BALANCE_ARGS:-}" ] && bal+=("BALANCE_ARGS=$BALANCE_ARGS")
 fi
 if [ "$REPLACE_PENDING" = 1 ] && [ "$BALANCE" = 0 ]; then bal=(BALANCE=0); fi  # switching back: override an inherited 1
+v9_env=()
+[ "${V9:-0}" = 1 ] && v9_env=(V9=1)
 ids=()
 for _ in $(seq "$CHAIN"); do
   job=(env MAX_ITER="$ITERS" RUN="$RUN" RUNS_DIR="$RUNS_DIR" WIDE="$WIDE" ITERS="$PER_JOB" GAMES_PER_ITER="$GAMES_PER_ITER"
        WAVE2_EXTRA="$WAVE2_EXTRA" WORKERS="$WORKERS" ${SEGMENT_GAMES:+"SEGMENT_GAMES=$SEGMENT_GAMES"} ${bal[@]+"${bal[@]}"}
+       ${v9_env[@]+"${v9_env[@]}"}
        sbatch --parsable -J "full_$RUN" --dependency=singleton cluster/wave2_iterate.sbatch)
   if [ "$DRY_RUN" = 1 ]; then echo "DRY_RUN ${job[*]}" >&2; ids+=("dry$RANDOM")
   else

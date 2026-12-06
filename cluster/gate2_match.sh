@@ -61,12 +61,14 @@ GATE2_RULES="${GATE2_RULES:-v3}"
 FAIRY_K="${GATE2_FAIRY_K:-110}"
 FAIRY_THREADS="${GATE2_FAIRY_THREADS:-2}"
 FAIRY_WORKERS="${GATE2_FAIRY_WORKERS:-1}"
+FREE_SMART_PRUNING="${GATE2_FREE_SMART_PRUNING:-0}"
 MAX_TRIES="${MAX_TRIES:-3}"
 PY=.venv/bin/python
 RUN=$(basename "$RUN_ROOT")
-for v in GAMES PARTS BASE_MS FREE_K EQUAL_K SEED_BASE MAX_TRIES FAIRY_K FAIRY_THREADS FAIRY_WORKERS; do
+for v in GAMES PARTS BASE_MS FREE_K EQUAL_K SEED_BASE MAX_TRIES FAIRY_K FAIRY_THREADS FAIRY_WORKERS FREE_SMART_PRUNING; do
   case "${!v}" in ''|*[!0-9]*) echo "gate2: $v must be a whole number, not '${!v}'" >&2; exit 2 ;; esac
 done
+[ "$FREE_SMART_PRUNING" -le 5000 ] || { echo "gate2: GATE2_FREE_SMART_PRUNING must be <= 5000" >&2; exit 2; }
 case "$OPP_SIT" in observed|own_k) ;; *) echo "gate2: GATE2_OPP_SIT is observed or own_k" >&2; exit 2 ;; esac
 case "$GATE2_RULES" in v3|real) ;; *) echo "gate2: GATE2_RULES is v3 or real" >&2; exit 2 ;; esac
 for a in $ARMS; do case "$a" in equal|free|fairy) ;; *) echo "gate2: unknown arm '$a' (equal, free, fairy)" >&2; exit 2 ;; esac; done
@@ -83,15 +85,17 @@ REAL_REV=""
 [ "$GATE2_RULES" = real ] && REAL_REV=$($PY -c 'from arena.sim import REAL_RULES_REV; print(REAL_RULES_REV)')
 SETTINGS=$($PY -c '
 import json, sys
-g, p, b, f, e, s, o, arms, rules, rev = sys.argv[1:]
+g, p, b, f, e, s, o, arms, rules, rev, fsp = sys.argv[1:]
 d = {"games": int(g), "parts": int(p), "base_ms": int(b), "free_k": int(f), "equal_k": int(e),
      "seed_base": int(s), "opp_sit": o, "arms": arms.split()}
 if rules != "v3":
     d["rules"] = rules
 if rev:
     d["rules_rev"] = int(rev)
+if int(fsp) > 0:
+    d["free_smart_pruning"] = int(fsp)
 print(json.dumps(d, sort_keys=True))' \
-  "$GAMES" "$PARTS" "$BASE_MS" "$FREE_K" "$EQUAL_K" "$SEED_BASE" "$OPP_SIT" "$ARMS" "$GATE2_RULES" "$REAL_REV")
+  "$GAMES" "$PARTS" "$BASE_MS" "$FREE_K" "$EQUAL_K" "$SEED_BASE" "$OPP_SIT" "$ARMS" "$GATE2_RULES" "$REAL_REV" "$FREE_SMART_PRUNING")
 # The fairy arm's own settings (spec v8): recorded in config.json "arm_settings" and compared per arm.
 FAIRY_SETTINGS=$($PY -c '
 import json, sys
@@ -166,8 +170,10 @@ shutil.copyfile(onnx, model + ".tmp")
 os.replace(model + ".tmp", model)
 base = {**kw, "model": model, "opp_sit_pace": settings["opp_sit"]}
 fairy = json.loads(fairy)
+free_extra = ({"smart_pruning_permille": settings["free_smart_pruning"]}
+              if settings.get("free_smart_pruning", 0) > 0 else {})
 arms = {"equal": {**base, "clock_k": settings["equal_k"]},
-        "free": {**base, "clock_k": settings["free_k"], "think_head": True},
+        "free": {**base, "clock_k": settings["free_k"], "think_head": True, **free_extra},
         "fairy": {**base, "clock_k": fairy["k"]}}
 config = {"label": label, "sha256": sha, "source": onnx, "engine_ref": ref, "settings": settings,
           "wave2": gate, "opponent": "upstream-it13", "opponent_kw": {},
@@ -191,10 +197,12 @@ c = json.load(open(path))
 missing = [a for a in arms if a not in c["contender_kw"]]
 if missing:
     base = {k: v for k, v in c["contender_kw"][next(iter(c["contender_kw"]))].items()
-            if k not in ("clock_k", "think_head")}
+            if k not in ("clock_k", "think_head", "smart_pruning_permille")}
+    fsp = c["settings"].get("free_smart_pruning", 0)
+    free_extra = {"think_head": True, **({"smart_pruning_permille": fsp} if fsp > 0 else {})}
     for a in missing:
         c["contender_kw"][a] = {**base, "clock_k": {"equal": c["settings"]["equal_k"], "free": c["settings"]["free_k"],
-                                                     "fairy": fairy["k"]}[a], **({"think_head": True} if a == "free" else {})}
+                                                     "fairy": fairy["k"]}[a], **(free_extra if a == "free" else {})}
         if a == "fairy":
             c.setdefault("arm_settings", {})["fairy"] = fairy
             c.setdefault("arm_opponent", {})["fairy"] = {
@@ -389,7 +397,8 @@ reuse_arm() {  # $1 arm: copy it from a GATE2_REUSE_ROOT run with the same setti
     if ! $PY - "$other/config.json" "$OUT/config.json" "$1" <<'EOF'
 import json, sys
 o, m, arm = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
-keys = ("games", "parts", "base_ms", "seed_base", "opp_sit", "rules", "rules_rev") + {"equal": ("equal_k",), "free": ("free_k",)}.get(arm, ())
+keys = (("games", "parts", "base_ms", "seed_base", "opp_sit", "rules", "rules_rev")
+        + {"equal": ("equal_k",), "free": ("free_k", "free_smart_pruning")}.get(arm, ()))
 same = (o["sha256"] == m["sha256"] and all(o["settings"].get(k) == m["settings"].get(k) for k in keys)
         and (o.get("arm_settings") or {}).get(arm) == (m.get("arm_settings") or {}).get(arm)
         and {k: v for k, v in o["contender_kw"].get(arm, {}).items() if k != "model"}

@@ -86,6 +86,7 @@ ROOT="$BASE"
 AB="${AB:-0}"
 WIDE_SET="${WIDE:-}"
 WIDE="${WIDE:-0}"
+V9="${V9:-0}"
 ARRIVALS_WEIGHT="${ARRIVALS_WEIGHT:-0.05}"
 W2="${W2:-$REPO/third_party/wave2-hivemind}"
 case "$W2" in /*) ;; *) W2="$REPO/$W2" ;; esac
@@ -123,6 +124,7 @@ die() { echo "wave2_iterate: $*" >&2; exit 1; }
 done_step() { echo "${2:-}" > "$ROOT/.done_$1"; }
 is_done() { [ -f "$ROOT/.done_$1" ]; }
 case "$WIDE" in 0|1) ;; *) die "WIDE is 0 or 1" ;; esac
+case "$V9" in 0|1) ;; *) die "V9 is 0 or 1" ;; esac
 case "$AB" in 0|1) ;; *) die "AB is 0 or 1" ;; esac
 case "$WORKER" in 0|1) ;; *) die "WORKER is 0 or 1" ;; esac
 case "$WORKERS" in ''|*[!0-9]*) die "WORKERS is a number" ;; esac
@@ -212,7 +214,9 @@ fi
 run_arm() {
 # ------------------------------------------------------------------ init
 if ! is_done init; then
-  INIT_WIDE=(); [ "$ARM_WIDE" = 1 ] && INIT_WIDE=(--wide)
+  INIT_WIDE=()
+  if [ "$V9" = 1 ] && [ "$ARM_WIDE" = 1 ]; then INIT_WIDE=(--v9)
+  elif [ "$ARM_WIDE" = 1 ]; then INIT_WIDE=(--wide); fi
   (cd "$W2" && "$PY" -m hivemind.wave2 init --name "$LINEAGE" --models "$ROOT/models" --artifacts "$ROOT/artifacts" \
      ${INIT_WIDE[@]+"${INIT_WIDE[@]}"}) \
     > "$ROOT/init.txt" || die "init failed (network download or SHA-256)"
@@ -270,6 +274,7 @@ if ! is_done "loop_$LAST"; then
       REPLAY_PASSES BATCH_SIZE BASE_MIX WAVE2_EXTRA LR TRUNK_LR PROMOTE_ABOVE MATCH_GAMES MATCH_MS NO_GATE \
       ALLOW_STOCK W2 WORKERS LINEAGE ARRIVALS_WEIGHT SP_ENGINE MATCH_ENGINE
     [ -n "$SELFPLAY_ENGINE_ARGS" ] && export SELFPLAY_ENGINE_ARGS
+    [ "$V9" = 1 ] && export V9
     [ "$BALANCE" = 1 ] && export BALANCE BALANCE_PRIOR BALANCE_ARGS
     ARGS+=(--shared-selfplay --selfplay-hook "bash $REPO/cluster/selfplay_workers.sh")
   fi

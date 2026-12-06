@@ -1,0 +1,138 @@
+"""Tests for v9 arena flags (RealJointTree, CollapseWaitNodes, SmartPruningPermille),
+Fairy-Stockfish Bughouse NNUE EvalFile resolution, and DRY_RUN validation of v9 PACE scripts."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from arena.players.fairy import FAIRY_EVAL_FILE_ENV, FairyProcess, resolve_fairy_eval_file
+from arena.players.upstream import wave2_flag_options
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_wave2_v9_flag_options_and_validations():
+    # Defaults omit v9 UCI keys completely so pre-v9 binaries and existing rows stay identical.
+    default_opts = wave2_flag_options()
+    assert "RealJointTree" not in default_opts
+    assert "CollapseWaitNodes" not in default_opts
+    assert "SmartPruningPermille" not in default_opts
+
+    # RealJointTree requires durative_tree=False and hybrid_mode='off'
+    with pytest.raises(ValueError, match="real_joint_tree needs durative_tree false"):
+        wave2_flag_options(real_joint_tree=True, durative_tree=True)
+    with pytest.raises(ValueError, match="real_joint_tree cannot be combined with hybrid_mode"):
+        wave2_flag_options(real_joint_tree=True, durative_tree=False, hybrid_mode="gate")
+
+    rj = wave2_flag_options(real_joint_tree=True, durative_tree=False, smart_pruning_permille=1330)
+    assert rj["DurativeTree"] is False
+    assert rj["RealJointTree"] is True
+    assert rj["SmartPruningPermille"] == 1330
+
+    # CollapseWaitNodes requires durative_tree=True
+    with pytest.raises(ValueError, match="collapse_wait_nodes needs durative_tree true"):
+        wave2_flag_options(collapse_wait_nodes=True, durative_tree=False)
+
+    cd = wave2_flag_options(collapse_wait_nodes=True, durative_tree=True)
+    assert cd["DurativeTree"] is True
+    assert cd["CollapseWaitNodes"] is True
+
+
+def test_fairy_nnue_eval_file_resolution(tmp_path, monkeypatch):
+    monkeypatch.delenv(FAIRY_EVAL_FILE_ENV, raising=False)
+    fake_bin = tmp_path / "stockfish"
+    fake_bin.write_text("#!/bin/sh\n")
+    # Default: None (zero change to CECP handshake)
+    p0 = FairyProcess(str(fake_bin))
+    assert p0.eval_file is None
+
+    # Auto with no .nnue raises FileNotFoundError
+    with pytest.raises(FileNotFoundError):
+        resolve_fairy_eval_file(str(fake_bin), "auto")
+
+    nnue = tmp_path / "bughouse-cd8cceab93fe.nnue"
+    nnue.write_bytes(b"nnue-weights")
+    assert resolve_fairy_eval_file(str(fake_bin), "auto") == str(nnue)
+    monkeypatch.setenv(FAIRY_EVAL_FILE_ENV, "auto")
+    p1 = FairyProcess(str(fake_bin))
+    assert p1.eval_file == str(nnue)
+
+
+def test_gate2_match_free_smart_pruning_and_v9_scripts_dry_run(tmp_path):
+    # 1. Test gate2_match.sh DRY_RUN=1 with GATE2_FREE_SMART_PRUNING=1330 under runs/.v9_pytest_*
+    scratch = REPO_ROOT / "runs" / f".v9_pytest_{os.getpid()}"
+    run_root = scratch / "v9_test"
+    try:
+        (run_root / "gate2").mkdir(parents=True)
+        w2_head = subprocess.check_output(
+            ["git", "-C", str(REPO_ROOT / "third_party" / "wave2-hivemind"), "rev-parse", "HEAD"],
+            text=True,
+        ).strip()
+        (run_root / "launch_settings.txt").write_text(f"config custom  engine {w2_head}\n")
+        (run_root / "gate2" / "wave2.json").write_text(
+            json.dumps({
+                "durative_tree": False,
+                "real_joint_tree": True,
+                "sit_gate": False,
+                "sit_plane": "always",
+                "flag_loss": True,
+                "blockable_check_not_mate": True,
+                "fifty_move_draw": False,
+            }) + "\n"
+        )
+        fake_onnx = tmp_path / "net.onnx"
+        fake_onnx.write_bytes(b"fake-onnx-v9")
+
+        fake_bin = tmp_path / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "squeue").write_text("#!/bin/sh\nexit 0\n")
+        (fake_bin / "squeue").chmod(0o755)
+        (fake_bin / "sbatch").write_text("#!/bin/sh\necho 99999\n")
+        (fake_bin / "sbatch").chmod(0o755)
+
+        env = {
+            **os.environ,
+            "PATH": f"{fake_bin}:{os.environ['PATH']}",
+            "DRY_RUN": "1",
+            "GATE2_RULES": "real",
+            "GATE2_FREE_SMART_PRUNING": "1330",
+        }
+        res = subprocess.run(
+            ["bash", "cluster/gate2_match.sh", str(run_root), "cand", str(fake_onnx)],
+            cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=True,
+        )
+        assert "DRY_RUN" in res.stdout
+        net_dirs = list((run_root / "gate2" / "nets").iterdir())
+        assert len(net_dirs) == 1
+        cfg = json.loads((net_dirs[0] / "config.json").read_text())
+        assert cfg["settings"]["free_smart_pruning"] == 1330
+        assert "smart_pruning_permille" not in cfg["contender_kw"]["equal"]
+        assert cfg["contender_kw"]["free"]["smart_pruning_permille"] == 1330
+        assert cfg["contender_kw"]["equal"]["real_joint_tree"] is True
+
+        # 2. Test phase0_v9_bakeoff.sh DRY_RUN=1
+        p0_out = scratch / "p0"
+        res_p0 = subprocess.run(
+            ["bash", "cluster/phase0_v9_bakeoff.sh"],
+            cwd=REPO_ROOT,
+            env={**env, "PHASE0_ROOT": str(p0_out.relative_to(REPO_ROOT)), "BUILD": "1"},
+            capture_output=True, text=True, check=True,
+        )
+        assert "bakeoff submitted" in res_p0.stdout
+        assert "real_joint" in res_p0.stdout
+
+        # 3. Test launch_v9_run.sh DRY_RUN=1
+        res_v9 = subprocess.run(
+            ["bash", "cluster/launch_v9_run.sh"],
+            cwd=REPO_ROOT,
+            env={**env, "RUN": f"v9_dry_{os.getpid()}", "BUILD": "1", "LONG": "1"},
+            capture_output=True, text=True, check=True,
+        )
+        assert "v9 run ready" in res_v9.stdout
+        assert "--gate2-rule dual" in res_v9.stdout
+        assert "--pace-equal-share 0.4" in res_v9.stdout
+    finally:
+        subprocess.run(["rm", "-rf", str(scratch)], check=False)

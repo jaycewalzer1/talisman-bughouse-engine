@@ -49,6 +49,7 @@ from arena.players.heuristic import evaluate_moves, parse_board, team_seats
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FAIRY_BINARY = os.environ.get("FAIRY_BINARY",
                               os.path.join(REPO_ROOT, "third_party", "Fairy-Stockfish", "src", "stockfish"))
+FAIRY_EVAL_FILE_ENV = "FAIRY_EVAL_FILE"  # optional path to a bughouse .nnue (or "auto" to scan Fairy's dir)
 FAIRY_MS_PER_NODE = 0.0005  # ~2 M nodes/s single thread on the M4 Max (bench 1.8 M, bughouse startpos 2.0 M)
 SIT_FLOOR_MS = 1000  # Fairy sits only while its clock has more than this left (search.cpp sit loop)
 _THINK_RE = re.compile(r"^\s*(\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)")
@@ -200,6 +201,28 @@ def fairy_available(binary: str = FAIRY_BINARY) -> bool:
     return os.path.isfile(binary) and os.access(binary, os.X_OK)
 
 
+def resolve_fairy_eval_file(binary: str = FAIRY_BINARY, eval_file: str | None = None) -> str | None:
+    """Resolve an explicit ``eval_file`` (or ``$FAIRY_EVAL_FILE``; ``"auto"`` scans ``dirname(binary)`` for
+    ``bughouse-*.nnue``). Returns None when unset so existing runs send the exact pre-v9 handshake."""
+    raw = eval_file if eval_file is not None else (os.environ.get(FAIRY_EVAL_FILE_ENV) or None)
+    if not raw:
+        return None
+    if raw == "auto":
+        import glob
+
+        src_dir = os.path.dirname(os.path.abspath(binary))
+        candidates = sorted(glob.glob(os.path.join(src_dir, "bughouse-*.nnue")))
+        if not candidates:
+            candidates = sorted(glob.glob(os.path.join(src_dir, "*.nnue")))
+        if not candidates:
+            raise FileNotFoundError(f"no Fairy NNUE file found in {src_dir} (run FAIRY_FETCH_NNUE=1 bash cluster/build_fairy.sh)")
+        return os.path.abspath(candidates[-1])
+    path = os.path.abspath(raw)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"Fairy NNUE EvalFile missing: {path}")
+    return path
+
+
 class FairyResult:
     def __init__(self) -> None:
         self.move: str | None = None
@@ -217,12 +240,15 @@ class FairyProcess:
     """One Fairy-Stockfish process in XBoard mode, playing one bughouse board."""
 
     def __init__(self, binary: str = FAIRY_BINARY, *, threads: int = 1, hash_mb: int = 64,
-                 timeout_s: float = 120.0, cpus=None) -> None:
+                 timeout_s: float = 120.0, cpus=None, eval_file: str | None = None,
+                 use_nnue: bool | None = None) -> None:
         self.binary = binary
         self.cpus = cpus  # a core list for taskset -c (Linux), or None
         self.threads = int(threads)
         self.hash_mb = int(hash_mb)
         self.timeout_s = timeout_s
+        self.eval_file = resolve_fairy_eval_file(binary, eval_file)
+        self.use_nnue = use_nnue
         self._proc: subprocess.Popen | None = None
         self._q: queue.Queue[str | None] = queue.Queue()
         self.closed = False
@@ -242,6 +268,12 @@ class FairyProcess:
         self._wait_for(lambda l: "done=1" in l)
         for cmd in ("variant bughouse", "easy", "partner fairy", f"cores {self.threads}", f"memory {self.hash_mb}"):
             self._send(cmd)
+        if self.eval_file is not None:
+            self._send(f"option EvalFile={self.eval_file}")
+            if self.use_nnue is None:
+                self._send("option Use NNUE=true")
+        if self.use_nnue is not None:
+            self._send(f"option Use NNUE={'true' if self.use_nnue else 'false'}")
         self._ping()
 
     def _reader(self) -> None:
@@ -386,12 +418,14 @@ class FairyLoad:
     """
 
     def __init__(self, threads: int = 2, *, hash_mb: int = 256, binary: str | None = None, cpus=None,
-                 fen: str = LOAD_FEN, search: bool = True) -> None:
+                 fen: str = LOAD_FEN, search: bool = True, eval_file: str | None = None,
+                 use_nnue: bool | None = None) -> None:
         if cpus is None:
             plan = cpu_plan(threads)
             cpus = None if plan is None else plan["fairy"]
         self.procs = [FairyProcess(binary or FAIRY_BINARY, threads=threads, hash_mb=hash_mb,
-                                   cpus=cpus[i] if cpus else None) for i in range(2)]
+                                   cpus=cpus[i] if cpus else None, eval_file=eval_file, use_nnue=use_nnue)
+                      for i in range(2)]
         self.fen = fen
         self.search = bool(search)
         self.nodes = 0
@@ -545,10 +579,13 @@ class FairyPlayer:
         return self.nodes_total * 1000.0 / self.wall_ms_total if self.wall_ms_total else None
 
     def telemetry(self) -> dict:
-        return {"kind": "fairy", "seat": self.seat, "charge": self.charge, "pace_k": self.pace_k,
-                "threads": self.process.threads, "searches": self.searches, "stops": self.stops,
-                "wall_ms_total": self.wall_ms_total, "charged_ms_total": self.charged_ms_total,
-                "nodes_total": self.nodes_total, "nps": self.nps}
+        out = {"kind": "fairy", "seat": self.seat, "charge": self.charge, "pace_k": self.pace_k,
+               "threads": self.process.threads, "searches": self.searches, "stops": self.stops,
+               "wall_ms_total": self.wall_ms_total, "charged_ms_total": self.charged_ms_total,
+               "nodes_total": self.nodes_total, "nps": self.nps}
+        if self.process.eval_file is not None:
+            out["eval_file"] = os.path.basename(self.process.eval_file)
+        return out
 
     def close(self) -> None:
         if self.charge == "pace" and not self.process.closed:
@@ -563,7 +600,7 @@ def fairy_team(team: str, *, seed: int = 0, nodes: int = 0, **kw) -> dict:
     ``charge="move"`` each search costs exactly that on the arena clock: the matched-time setting), spec v8's
     ``pace_k`` (with ``charge="pace"``) and ``cpus``: "auto" (this team's seats get the first 2 x threads of the
     job's CPUs, ``cpu_plan``; refused below 2 x threads + 2 cores), or [[seat 0 cores], [seat 1 cores]]."""
-    pkw = {k: kw[k] for k in ("threads", "hash_mb") if kw.get(k) is not None}
+    pkw = {k: kw[k] for k in ("threads", "hash_mb", "eval_file", "use_nnue") if kw.get(k) is not None}
     fkw = {k: kw[k] for k in ("base_ms", "sit_ms", "charge", "ms_per_node", "move_s", "pace_k")
            if kw.get(k) is not None}
     seats = team_seats(team)

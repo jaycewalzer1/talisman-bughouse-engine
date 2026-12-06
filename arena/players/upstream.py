@@ -139,6 +139,13 @@ WAVE2_FLAGS.update(WAVE2_SEARCH_FLAGS)
 WAVE2_TIME_FLAGS = {"wait_head": ("UseWaitHead", False)}
 WAVE2_FLAGS.update(WAVE2_TIME_FLAGS)
 TIME_UCI_OPTIONS = frozenset(uci for uci, _ in WAVE2_TIME_FLAGS.values())
+# Spec v9: real-rules joint tree (RealJointTree), inline zero-inference wait-node collapse (CollapseWaitNodes),
+# and go-nodes early stopping (SmartPruningPermille). Sent only when off their engine defaults.
+WAVE2_V9_FLAGS = {"real_joint_tree": ("RealJointTree", False),
+                  "collapse_wait_nodes": ("CollapseWaitNodes", False),
+                  "smart_pruning_permille": ("SmartPruningPermille", 0)}
+WAVE2_FLAGS.update(WAVE2_V9_FLAGS)
+V9_UCI_OPTIONS = frozenset(uci for uci, _ in WAVE2_V9_FLAGS.values())
 # The ones added with them (CPUCTInitPermille, PolicyTemperaturePermille and GumbelRootSearch are older than wave 2).
 SEARCH_UCI_OPTIONS = frozenset({"CPUCTBase", "FPUReductionPermille", "DynamicFPU", "VarianceScaledCpuct",
                                 "EnhancedChecksPermille", "RootEpsilonGreedyPermille", "VarianceCpuctScalePermille",
@@ -152,7 +159,8 @@ WAVE2_INT_RANGES = {"PassCapK": (1, 64), "TeamTreeReuseToleranceMs": (0, 5000), 
                     "HybridMarginPermille": (0, 1000), "HybridPassPriorPermille": (0, 1000),
                     "CPUCTInitPermille": (1, 10000), "CPUCTBase": (1, 1000000000), "FPUReductionPermille": (0, 10000),
                     "PolicyTemperaturePermille": (100, 10000), "EnhancedChecksPermille": (0, 1000),
-                    "RootEpsilonGreedyPermille": (0, 1000), "VarianceCpuctScalePermille": (0, 10000)}
+                    "RootEpsilonGreedyPermille": (0, 1000), "VarianceCpuctScalePermille": (0, 10000),
+                    "SmartPruningPermille": (0, 5000)}
 HYBRID_UCI_OPTIONS = frozenset({*(uci for uci, _ in WAVE2_HYBRID_FLAGS.values()), "Hybrid"})
 # Player-option presets, expanded in Python (no preset option is sent, so option order never matters): "continuity"
 # true/false sets the switches it names that the row does not set itself: the three wave 2c fixes and the two
@@ -357,6 +365,10 @@ class UpstreamHivemindProcess(HivemindProcess):
         if missing:  # an older binary would ignore it: the time policy's arm would play without its wait head
             self.close()
             raise RuntimeError(f"{self.binary} does not advertise {missing}: build the wait-head engine (fork 1c0cfde)")
+        missing = sorted(k for k in self.extra_options if k in V9_UCI_OPTIONS and k not in advertised)
+        if missing:
+            self.close()
+            raise RuntimeError(f"{self.binary} does not advertise {missing}: build the v9 engine")
         if "RecordSearches" in self.extra_options and "RecordSearches" not in advertised:
             self.close()  # a pre-v8 binary would ignore it and record nothing
             raise RuntimeError(f"{self.binary} does not advertise RecordSearches: build the spec v8 engine")
@@ -755,9 +767,15 @@ def wave2_flag_options(**overrides) -> dict:
         raise ValueError("hybrid_mode needs durative_tree false (the hybrid acts on the v3 tree only)")
     if out["HybridMode"] == "off" and any(out[u] != d for u, d in list(WAVE2_HYBRID_FLAGS.values())[1:]):
         raise ValueError("a hybrid knob needs hybrid_mode gate")
+    if out["RealJointTree"] is True and out["DurativeTree"] is True:
+        raise ValueError("real_joint_tree needs durative_tree false")
+    if out["RealJointTree"] is True and out["HybridMode"] != "off":
+        raise ValueError("real_joint_tree cannot be combined with hybrid_mode")
+    if out["CollapseWaitNodes"] is True and out["DurativeTree"] is False:
+        raise ValueError("collapse_wait_nodes needs durative_tree true")
     for uci, default in (*WAVE2_CONTINUITY_FLAGS.values(), *WAVE2_HYBRID_FLAGS.values(),
                          *WAVE2_REAL_RULES_FLAGS.values(), *WAVE2_SEARCH_FLAGS.values(),
-                         *WAVE2_TIME_FLAGS.values()):
+                         *WAVE2_TIME_FLAGS.values(), *WAVE2_V9_FLAGS.values()):
         if out[uci] == default and type(out[uci]) is type(default):
             del out[uci]
     return out

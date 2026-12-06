@@ -17,6 +17,9 @@ cd "$(dirname "$0")/.." || exit 1
 FSF=third_party/Fairy-Stockfish
 SRC="$FSF/src"
 CPUINFO="${FAIRY_CPUINFO:-/proc/cpuinfo}"  # tests point it at a fixture
+FAIRY_FETCH_NNUE="${FAIRY_FETCH_NNUE:-0}"
+FAIRY_NNUE_FILE="${FAIRY_NNUE_FILE:-bughouse-cd8cceab93fe.nnue}"
+FAIRY_NNUE_URL="${FAIRY_NNUE_URL:-https://fairy-stockfish.github.io/nnue/$FAIRY_NNUE_FILE}"
 
 if [ -n "${FAIRY_ARCH:-}" ]; then
   ARCH="$FAIRY_ARCH"
@@ -44,6 +47,15 @@ elif [ "${FAIRY_NO_FETCH:-0}" = 1 ]; then
   exit 1
 else
   run git submodule update --init "$FSF"
+fi
+if [ "$FAIRY_FETCH_NNUE" = 1 ] && [ ! -s "$SRC/$FAIRY_NNUE_FILE" ]; then
+  if [ "${FAIRY_NO_FETCH:-0}" = 1 ]; then
+    echo "build_fairy: FAIL: $SRC/$FAIRY_NNUE_FILE missing and FAIRY_NO_FETCH=1: run FAIRY_FETCH_NNUE=1 bash cluster/build_fairy.sh on the login node first" >&2
+    exit 1
+  fi
+  echo "build_fairy: fetching Bughouse NNUE $FAIRY_NNUE_URL -> $SRC/$FAIRY_NNUE_FILE"
+  run curl -fsSL "$FAIRY_NNUE_URL" -o "$SRC/$FAIRY_NNUE_FILE.tmp"
+  [ "${DRY_RUN:-0}" = 1 ] || mv "$SRC/$FAIRY_NNUE_FILE.tmp" "$SRC/$FAIRY_NNUE_FILE"
 fi
 if [ "${DRY_RUN:-0}" = 1 ]; then
   commit=$(git -C "$FSF" rev-parse HEAD 2>/dev/null || echo unknown)
