@@ -56,7 +56,10 @@ else
   fi
   git -C "$W2" fetch fork talisman/wave2 2>/dev/null || git -C "$W2" fetch origin talisman/wave2 2>/dev/null || true
   git -C "$W2" -c advice.detachedHead=false checkout --detach "$PIN"
-  "$W2PY" -m pip install --quiet -e "$W2"
+  if ! "$W2PY" -c "import hivemind.v9_arch" >/dev/null 2>&1; then
+    if command -v uv >/dev/null 2>&1; then (cd "$W2" && uv sync)
+    else "$W2PY" -m pip install --quiet -e "$W2"; fi
+  fi
   (cd "$W2" && "$W2PY" -c 'from pathlib import Path; from hivemind.cli.fetch_network import fetch_network
 fetch_network("clock-it13", Path("engine/models").resolve())
 fetch_network("clock-it13-checkpoint", Path("artifacts/distill/twin-s-clock-it13").resolve())')
