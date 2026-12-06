@@ -65,7 +65,8 @@ fetch_network("clock-it13", Path("engine/models").resolve())
 fetch_network("clock-it13-checkpoint", Path("artifacts/distill/twin-s-clock-it13").resolve())')
   if [ ! -f "$W2/engine/models/twin-s-v9.onnx" ] || [ ! -f "$W2/artifacts/distill/twin-s-v9/twin-s-v9.pt" ]; then
     echo "Initializing step-0 twin-s-v9 from it13 with exact parity check..."
-    (cd "$W2" && "$W2PY" -m hivemind.wave2 init-v9 --size twin-s --name twin-s-v9)
+    (cd "$W2" && OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+       "$W2PY" -m hivemind.wave2 init-v9 --size twin-s --name twin-s-v9 --positions 32)
   fi
 fi
 

@@ -199,7 +199,8 @@ if [ -z "$START_FROM_RUN" ] && { [ ! -f "$V9_ONNX" ] || [ ! -f "$V9_PT" ]; }; th
   if [ "$DRY_RUN" = 1 ]; then
     echo "DRY_RUN: would initialize $V9_NAME (python -m hivemind.wave2 init-v9 --size $V9_SIZE --name $V9_NAME)" >&2
   else
-    (cd "$W2" && "$W2PY" -m hivemind.wave2 init-v9 --size "$V9_SIZE" --name "$V9_NAME") > /dev/null
+    (cd "$W2" && OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+       "$W2PY" -m hivemind.wave2 init-v9 --size "$V9_SIZE" --name "$V9_NAME" --positions 32) > /dev/null
   fi
 fi
 
