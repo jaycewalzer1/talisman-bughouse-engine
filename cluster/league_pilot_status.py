@@ -325,6 +325,10 @@ def fmt_rule(r: dict | None) -> str:
     if name == "equal_first":
         return (f"rule equal_first: equal d - {r.get('promote_z', 0):g} SE {f3(r.get('equal_d_low'))} vs least gain "
                 f"{f3(r.get('min_gain'))} -> {'gain' if r.get('equal_gain') else 'no gain'}; free {r.get('free', '-')}")
+    if name == "dual":
+        return (f"rule dual: mean d - {r.get('promote_z', 0):g} SE {f3(r.get('joint_d_low'))} vs least gain "
+                f"{f3(r.get('min_gain'))} -> {'gain' if r.get('joint_gain') else 'no gain'}; "
+                f"equal {f3(r.get('equal_d'))} (floor {f3(r.get('arm_floor'))}), free {f3(r.get('free_d'))}")
     if name == "sprt":
         return (f"rule sprt [{f3(r.get('elo0'))}, {f3(r.get('elo1'))}] alpha {f3(r.get('alpha'))} beta "
                 f"{f3(r.get('beta'))}: LLR {f3(r.get('llr'))} in ({f3(r.get('lower'))}, {f3(r.get('upper'))}) over "

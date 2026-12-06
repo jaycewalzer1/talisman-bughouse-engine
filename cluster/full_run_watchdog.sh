@@ -228,7 +228,7 @@ import csv, json, os, sys
 def equal(it):
     try:
         g = json.load(open(os.path.join(sys.argv[2], it, "stages", "gate2.done")))
-        if g["settings"].get("rule") not in ("equal_first", "sprt", "time_first") or "exploit" in g["settings"]:
+        if g["settings"].get("rule") not in ("equal_first", "sprt", "time_first", "dual") or "exploit" in g["settings"]:
             return None  # sum (league1, the v3 exploit arms) and exploiter gates: vs_it13 as before
         return float(g["candidate"]["equal"]["score"])
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
