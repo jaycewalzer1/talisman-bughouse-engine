@@ -69,7 +69,7 @@ if [ "$FAIRY_NNUE" = 1 ]; then
     FAIRY_FETCH_NNUE=1 DRY_RUN=1 bash cluster/build_fairy.sh
   else
     git submodule update --init third_party/Fairy-Stockfish
-    curl -fsSL "https://fairy-stockfish.github.io/nnue/bughouse-cd8cceab93fe.nnue" \
+    curl -fsSL "https://drive.usercontent.google.com/download?id=1qZVSzm5G_KRc33YCqmsPM6Ayxo3CI4ME&export=download&confirm=t" \
       -o third_party/Fairy-Stockfish/src/bughouse-cd8cceab93fe.nnue.tmp
     mv third_party/Fairy-Stockfish/src/bughouse-cd8cceab93fe.nnue.tmp \
        third_party/Fairy-Stockfish/src/bughouse-cd8cceab93fe.nnue

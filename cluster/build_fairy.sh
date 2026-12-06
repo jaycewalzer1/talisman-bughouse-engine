@@ -19,7 +19,7 @@ SRC="$FSF/src"
 CPUINFO="${FAIRY_CPUINFO:-/proc/cpuinfo}"  # tests point it at a fixture
 FAIRY_FETCH_NNUE="${FAIRY_FETCH_NNUE:-0}"
 FAIRY_NNUE_FILE="${FAIRY_NNUE_FILE:-bughouse-cd8cceab93fe.nnue}"
-FAIRY_NNUE_URL="${FAIRY_NNUE_URL:-https://fairy-stockfish.github.io/nnue/$FAIRY_NNUE_FILE}"
+FAIRY_NNUE_URL="${FAIRY_NNUE_URL:-https://drive.usercontent.google.com/download?id=1qZVSzm5G_KRc33YCqmsPM6Ayxo3CI4ME&export=download&confirm=t}"
 
 if [ -n "${FAIRY_ARCH:-}" ]; then
   ARCH="$FAIRY_ARCH"

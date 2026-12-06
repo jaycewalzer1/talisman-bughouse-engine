@@ -51,7 +51,7 @@ else
   NNUE_DST="third_party/Fairy-Stockfish/src/bughouse-cd8cceab93fe.nnue"
   if [ ! -s "$NNUE_DST" ]; then
     echo "Fetching Fairy-Stockfish Bughouse NNUE -> $NNUE_DST"
-    curl -fsSL "https://fairy-stockfish.github.io/nnue/bughouse-cd8cceab93fe.nnue" -o "$NNUE_DST.tmp"
+    curl -fsSL "https://drive.usercontent.google.com/download?id=1qZVSzm5G_KRc33YCqmsPM6Ayxo3CI4ME&export=download&confirm=t" -o "$NNUE_DST.tmp"
     mv "$NNUE_DST.tmp" "$NNUE_DST"
   fi
   git -C "$W2" fetch fork talisman/wave2 2>/dev/null || git -C "$W2" fetch origin talisman/wave2 2>/dev/null || true
