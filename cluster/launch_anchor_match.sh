@@ -199,6 +199,7 @@ while IFS=$'\t' read -r anchor opponent okw ckw games parts seed_base base_ms re
     vars=(NAME="${dir#"$REPO"/runs/}" ENGINE_REF="$have" OPPONENT="$opponent" CONTENDER_KW="$ckw" BASE_MS="$base_ms"
           PAIRS=$((games / 2 / parts)) SEED=$((seed_base + k)) "${W2[@]}")
     [ "$okw" = "{}" ] || vars+=(OPPONENT_KW="$okw")
+    [ "${ANCHOR_WARM_MODEL:-0}" = 1 ] && vars+=("WARM_MODELS=$OUT/C.onnx")
     if [ "${DRY_RUN:-0}" = 1 ]; then
       printf 'DRY_RUN'; printf ' %q' "${vars[@]}" sbatch --parsable -J "$name" -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
       id="dry$k"

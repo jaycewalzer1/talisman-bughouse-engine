@@ -261,6 +261,7 @@ sys.exit(1)' "$tsv" "$ROOT/runs"); then
     say "handing over to a fresh watchdog"
     RUN=$RUN RUNS_DIR=$RUNS_DIR SINCE=$SINCE CAP_SINCE=$CAP_SINCE GPU_HOURS=$GPU_HOURS MONITOR=$MONITOR ANCHORS="$ANCHORS" \
       EQUAL_FLOOR="$EQUAL_FLOOR" CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" ANCHOR_STOP="${ANCHOR_STOP:-0}" \
+      ANCHOR_WARM_MODEL="${ANCHOR_WARM_MODEL:-0}" \
       sb cluster/full_run_watchdog.sh >/dev/null
     exit 0
   fi

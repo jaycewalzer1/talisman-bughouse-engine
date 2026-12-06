@@ -124,7 +124,7 @@ def test_gate2_match_free_smart_pruning_and_v9_scripts_dry_run(tmp_path):
         assert "bakeoff submitted" in res_p0.stdout
         assert "real_joint" in res_p0.stdout
 
-        # 3. Test launch_v9_run.sh DRY_RUN=1
+        # 3. Test launch_v9_run.sh DRY_RUN=1 (Phase 1 and Phase 2)
         res_v9 = subprocess.run(
             ["bash", "cluster/launch_v9_run.sh"],
             cwd=REPO_ROOT,
@@ -132,7 +132,37 @@ def test_gate2_match_free_smart_pruning_and_v9_scripts_dry_run(tmp_path):
             capture_output=True, text=True, check=True,
         )
         assert "v9 run ready" in res_v9.stdout
+        assert "backbone=twin-s-v9" in res_v9.stdout
         assert "--gate2-rule dual" in res_v9.stdout
         assert "--pace-equal-share 0.4" in res_v9.stdout
+
+        res_v9_p2 = subprocess.run(
+            ["bash", "cluster/launch_v9_run.sh"],
+            cwd=REPO_ROOT,
+            env={**env, "PHASE": "2", "RUN": f"v9_p2_dry_{os.getpid()}", "START_FROM_RUN": "v9_p1_fake", "LONG": "1"},
+            capture_output=True, text=True, check=True,
+        )
+        assert "v9 phase-2 run" in res_v9_p2.stdout
+        assert "--gate2-rule equal_first" in res_v9_p2.stdout
+        assert "--pace-equal-share 1.0" in res_v9_p2.stdout
+        assert "warm-start=v9_p1_fake" in res_v9_p2.stdout
+
+        # 4. Test bench_v9_suite.sh DRY_RUN=1 (before + after) and ship_v9_campaign.sh DRY_RUN=1
+        res_bench_before = subprocess.run(
+            ["bash", "cluster/bench_v9_suite.sh"],
+            cwd=REPO_ROOT,
+            env={**env, "STAGE": "before", "MODEL": str(fake_onnx)},
+            capture_output=True, text=True, check=True,
+        )
+        assert "fairy_nnue_equal_120s" in res_bench_before.stdout
+        assert "WARM_MODELS=" in res_bench_before.stdout
+
+        res_ship = subprocess.run(
+            ["bash", "cluster/ship_v9_campaign.sh"],
+            cwd=REPO_ROOT,
+            env={**env, "P1_RUN": f"v9_ship_p1_{os.getpid()}", "P2_RUN": f"v9_ship_p2_{os.getpid()}"},
+            capture_output=True, text=True, check=True,
+        )
+        assert "Campaign shipped!" in res_ship.stdout
     finally:
         subprocess.run(["rm", "-rf", str(scratch)], check=False)

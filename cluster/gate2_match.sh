@@ -488,6 +488,9 @@ while IFS=$'\t' read -r arm ckw ref okw; do
       vars=(NAME="${dir#"$REPO"/runs/}" ENGINE_REF="$have" OPPONENT=upstream-it13 CONTENDER_KW="$ckw" BASE_MS="$BASE_MS"
             PAIRS=$((GAMES / 2 / PARTS)) SEED=$((SEED_BASE + k)) "${W2[@]}")
     fi
+    if [ "${GATE2_WARM_MODEL:-0}" = 1 ] || [ "$FREE_SMART_PRUNING" -gt 0 ]; then
+      vars+=("WARM_MODELS=$OUT/model.onnx")
+    fi
     if [ "${DRY_RUN:-0}" = 1 ]; then
       printf 'DRY_RUN'; printf ' %q' "${vars[@]}" sbatch --parsable ${SBATCH_DEPENDENCY:+--dependency=$SBATCH_DEPENDENCY} -J "$name" -t "${GATE2_TIME:-05:00:00}" -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
       id="dry$k"
