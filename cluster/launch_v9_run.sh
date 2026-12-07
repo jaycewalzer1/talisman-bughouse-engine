@@ -38,8 +38,11 @@ LONG="${LONG:-0}"
 TREE_MODE="${TREE_MODE:-real_joint}"   # real_joint | collapsed_durative
 V9_SIZE="${V9_SIZE:-twin-s}"           # twin-s (RTX 6000 fast tile default) | twin-m
 START_FROM_RUN="${START_FROM_RUN:-}"   # e.g. v9_p1 for Phase 2 warm-start
+START_FROM_DIR="${START_FROM_DIR:-}"   # optional frozen snapshot dir for overlapped handoff
+GATE2_REUSE_SRC="${GATE2_REUSE_SRC:-}" # optional run name under RUNS_DIR for gate2 reuse
 RESUME="${RESUME:-0}"
 BUILD_ID="${BUILD_ID:-}"
+THINK_CHECK_ID="${THINK_CHECK_ID:-}"
 ANCHOR_STOP="${ANCHOR_STOP:-0}"        # 0 keeps 120s anchor telemetry on without noisy 3-read early kills
 
 for v in DRY_RUN BUILD LONG RESUME ANCHOR_STOP; do
@@ -53,15 +56,26 @@ esac
 case "$V9_SIZE" in twin-s|twin-m) ;; *) echo "launch_v9_run: V9_SIZE must be twin-s or twin-m" >&2; exit 1 ;; esac
 
 if [ "$LONG" = 1 ]; then
-  if [ "$PHASE" = 1 ]; then ITERS="${ITERS:-95}"; GPU_HOURS="${GPU_HOURS:-3500}"
-  else ITERS="${ITERS:-60}"; GPU_HOURS="${GPU_HOURS:-1850}"; fi
+  if [ "$PHASE" = 1 ]; then ITERS="${ITERS:-58}"; GPU_HOURS="${GPU_HOURS:-3500}"
+  else ITERS="${ITERS:-38}"; GPU_HOURS="${GPU_HOURS:-1850}"; fi
+  GAMES_PER_ITER="${GAMES_PER_ITER:-50000}"
+  WORKERS="${WORKERS:-28}"
+  GATE2_PARTS="${GATE2_PARTS:-10}"
 else
   ITERS="${ITERS:-3}"; GPU_HOURS="${GPU_HOURS:-150}"
+  GAMES_PER_ITER="${GAMES_PER_ITER:-12000}"
+  WORKERS="${WORKERS:-7}"
+  GATE2_PARTS="${GATE2_PARTS:-4}"
 fi
-GAMES_PER_ITER="${GAMES_PER_ITER:-12000}"
-WORKERS="${WORKERS:-7}"
 SEGMENT_GAMES="${SEGMENT_GAMES:-500}"
-CHAIN="${CHAIN:-$(( (ITERS + 1) / 2 + 2 ))}"
+if [ "$GAMES_PER_ITER" -ge 30000 ]; then
+  PER_JOB="${PER_JOB:-1}"
+  THINK_LABEL_FRACTION="${THINK_LABEL_FRACTION:-0.006}"
+else
+  PER_JOB="${PER_JOB:-2}"
+  THINK_LABEL_FRACTION="${THINK_LABEL_FRACTION:-0.02}"
+fi
+CHAIN="${CHAIN:-$(( (ITERS + PER_JOB - 1) / PER_JOB + 2 ))}"
 
 if [ "$PHASE" = 1 ]; then
   PACE_K_RANGE="${PACE_K_RANGE:-80:300}"
@@ -88,7 +102,6 @@ SURPRISE_WEIGHT="${SURPRISE_WEIGHT:-0.5}"
 GATE2_PROMOTE_Z="${GATE2_PROMOTE_Z:-1.0}"
 GATE2_FREE_SMART_PRUNING="${GATE2_FREE_SMART_PRUNING:-1330}"
 GATE2_GAMES="${GATE2_GAMES:-400}"
-GATE2_PARTS="${GATE2_PARTS:-4}"
 GATE2_BASE_MS="${GATE2_BASE_MS:-60000}"
 GATE2_FREE_K="${GATE2_FREE_K:-160}"
 GATE2_EQUAL_K="${GATE2_EQUAL_K:-110}"
@@ -113,11 +126,16 @@ V9_PT="${V9_PT:-$W2/artifacts/distill/${V9_NAME}/${V9_NAME}.pt}"
 IT13_ONNX="${IT13_ONNX:-$W2/engine/models/twin-s-clock-it13.onnx}"
 IT13_PT="${IT13_PT:-$W2/artifacts/distill/twin-s-clock-it13/twin-s-clock-it13.pt}"
 
-if [ -n "$START_FROM_RUN" ]; then
-  SRC_ROOT="$PWD/$RUNS_DIR/$START_FROM_RUN"
+if [ -n "$START_FROM_DIR" ] || [ -n "$START_FROM_RUN" ]; then
+  if [ -n "$START_FROM_DIR" ]; then
+    case "$START_FROM_DIR" in /*) SRC_ROOT="$START_FROM_DIR" ;; *) SRC_ROOT="$PWD/$START_FROM_DIR" ;; esac
+  else
+    SRC_ROOT="$PWD/$RUNS_DIR/$START_FROM_RUN"
+    [ -z "$GATE2_REUSE_SRC" ] && GATE2_REUSE_SRC="$START_FROM_RUN"
+  fi
   if [ "$DRY_RUN" != 1 ]; then
-    [ -f "$SRC_ROOT/models/twin-s-clock-w2w.onnx" ] || { echo "START_FROM_RUN=$START_FROM_RUN missing models/twin-s-clock-w2w.onnx" >&2; exit 1; }
-    [ -f "$SRC_ROOT/artifacts/twin-s-clock-w2w/best.pt" ] || { echo "START_FROM_RUN=$START_FROM_RUN missing artifacts/twin-s-clock-w2w/best.pt" >&2; exit 1; }
+    [ -f "$SRC_ROOT/models/twin-s-clock-w2w.onnx" ] || { echo "warm-start $SRC_ROOT missing models/twin-s-clock-w2w.onnx" >&2; exit 1; }
+    [ -f "$SRC_ROOT/artifacts/twin-s-clock-w2w/best.pt" ] || { echo "warm-start $SRC_ROOT missing artifacts/twin-s-clock-w2w/best.pt" >&2; exit 1; }
   fi
   V9_ONNX="$SRC_ROOT/models/twin-s-clock-w2w.onnx"
   V9_PT="$SRC_ROOT/artifacts/twin-s-clock-w2w/best.pt"
@@ -141,6 +159,7 @@ flags="$flags --league --league-shares $LEAGUE_SHARES --league-fixed-k $LEAGUE_F
 flags="$flags --train-heads all --wait-head --engine-wait-head true"
 if [ "$USE_THINK" = 1 ]; then
   flags="$flags --think-labels --think-policy --think-weight 0.1 --think-timing --think-forward-extras"
+  [ "$THINK_LABEL_FRACTION" != "0.02" ] && flags="$flags --think-label-fraction $THINK_LABEL_FRACTION"
 fi
 flags="$flags --record-prior --surprise-weight $SURPRISE_WEIGHT --search-q-blend $SEARCH_Q_BLEND"
 flags="$flags --final-material-head --final-material-weight 0.1"
@@ -166,9 +185,9 @@ if [ -x "$W2PY" ]; then
   done
 fi
 
-echo "v9 phase-$PHASE run $RUNS_DIR/$RUN: $ITERS iters x $GAMES_PER_ITER games ($WORKERS workers), TREE_MODE=$TREE_MODE," \
-     "backbone=$V9_NAME, equal_share=$PACE_EQUAL_SHARE, league=$LEAGUE_SHARES (stock-v3 fixed), gate2=$GATE2_RULE," \
-     "free_smart_pruning=$GATE2_FREE_SMART_PRUNING, cap=$GPU_HOURS GPU-h${START_FROM_RUN:+, warm-start=$START_FROM_RUN}"
+echo "v9 phase-$PHASE run $RUNS_DIR/$RUN: $ITERS iters x $GAMES_PER_ITER games ($WORKERS workers, per_job=$PER_JOB), TREE_MODE=$TREE_MODE," \
+     "backbone=$V9_NAME, equal_share=$PACE_EQUAL_SHARE, league=$LEAGUE_SHARES (stock-v3 fixed), gate2=$GATE2_RULE ($GATE2_PARTS parts)," \
+     "free_smart_pruning=$GATE2_FREE_SMART_PRUNING, cap=$GPU_HOURS GPU-h${START_FROM_RUN:+, warm-start=$START_FROM_RUN}${START_FROM_DIR:+, warm-dir=$START_FROM_DIR}"
 echo "WAVE2_EXTRA: $flags"
 echo "SELFPLAY_ENGINE_ARGS: $SELFPLAY_ENGINE_ARGS"
 
@@ -195,7 +214,7 @@ elif [ -n "$BUILD_ID" ]; then
 fi
 
 # Initialize step-0 v9 network from it13 when not warm-starting from an earlier phase
-if [ -z "$START_FROM_RUN" ] && { [ ! -f "$V9_ONNX" ] || [ ! -f "$V9_PT" ]; }; then
+if [ -z "$START_FROM_RUN" ] && [ -z "$START_FROM_DIR" ] && { [ ! -f "$V9_ONNX" ] || [ ! -f "$V9_PT" ]; }; then
   if [ "$DRY_RUN" = 1 ]; then
     echo "DRY_RUN: would initialize $V9_NAME (python -m hivemind.wave2 init-v9 --size $V9_SIZE --name $V9_NAME)" >&2
   else
@@ -205,7 +224,19 @@ if [ -z "$START_FROM_RUN" ] && { [ ! -f "$V9_ONNX" ] || [ ! -f "$V9_PT" ]; }; th
 fi
 
 T=""
-if [ "$USE_THINK" = 1 ] && [ -f "$THINK_CHECK" ]; then
+if [ "$USE_THINK" = 1 ] && [ -n "$THINK_CHECK_ID" ]; then
+  if [ "$DRY_RUN" = 1 ]; then
+    T="$THINK_CHECK_ID"; deps+=("$T")
+  else
+    tst=$(sacct -n -X -j "$THINK_CHECK_ID" -o State 2>/dev/null | awk 'NF { print $1; exit }' || true)
+    [ -n "$tst" ] || tst=$(squeue -h -j "$THINK_CHECK_ID" -o %T 2>/dev/null | head -1 || true)
+    case "$tst" in
+      COMPLETED) echo "shared think check $THINK_CHECK_ID: COMPLETED" ;;
+      PENDING|RUNNING|CONFIGURING|COMPLETING|REQUEUED|RESIZING|SUSPENDED) echo "shared think check $THINK_CHECK_ID: $tst"; T="$THINK_CHECK_ID"; deps+=("$T") ;;
+      *) echo "THINK_CHECK_ID=$THINK_CHECK_ID state '${tst:-unknown}': cannot wait on it" >&2; exit 1 ;;
+    esac
+  fi
+elif [ "$USE_THINK" = 1 ] && [ -f "$THINK_CHECK" ]; then
   dep=(); [ -n "$B" ] && dep=("--dependency=afterok:$B")
   T=$(WAIT_PROBE=1 sb --parsable -J "tg_$RUN" -o "tg_${RUN}_%j.log" ${dep[@]+"${dep[@]}"} "$THINK_CHECK")
   deps+=("$T")
@@ -234,9 +265,9 @@ fi
 
 rc=0
 reuse_env=()
-[ -n "$START_FROM_RUN" ] && reuse_env=(GATE2_REUSE_ROOT="$PWD/$RUNS_DIR/$START_FROM_RUN")
+[ -n "$GATE2_REUSE_SRC" ] && reuse_env=(GATE2_REUSE_ROOT="$PWD/$RUNS_DIR/$GATE2_REUSE_SRC")
 env PATH="${shim:+$shim:}$PATH" ${reuse_env[@]+"${reuse_env[@]}"} RUN="$RUN" WAVE2_EXTRA="$flags" SELFPLAY_ENGINE_ARGS="$SELFPLAY_ENGINE_ARGS" \
-  WIDE=1 V9=1 ITERS="$ITERS" GAMES_PER_ITER="$GAMES_PER_ITER" WORKERS="$WORKERS" SEGMENT_GAMES="$SEGMENT_GAMES" \
+  WIDE=1 V9=1 ITERS="$ITERS" PER_JOB="$PER_JOB" GAMES_PER_ITER="$GAMES_PER_ITER" WORKERS="$WORKERS" SEGMENT_GAMES="$SEGMENT_GAMES" \
   GPU_HOURS="$GPU_HOURS" CHAIN="$CHAIN" RESUME="$RESUME" NO_PULL=1 DRY_RUN="$DRY_RUN" \
   ANCHORS=upstream-it13 ANCHOR_EVERY=5 ANCHOR_GAMES=400 ANCHOR_PARTS=2 ANCHOR_RULES=real ANCHOR_STOP="$ANCHOR_STOP" \
   ANCHOR_WARM_MODEL=1 GATE2_WARM_MODEL=1 CAP_CANCEL_RUNNING=1 EQUAL_FLOOR=relative bash "$LAUNCH" || rc=$?
@@ -245,7 +276,7 @@ env PATH="${shim:+$shim:}$PATH" ${reuse_env[@]+"${reuse_env[@]}"} RUN="$RUN" WAV
 
 ROOT="$RUNS_DIR/$RUN"
 if [ "$DRY_RUN" != 1 ]; then
-  { [ -n "${BUILD_ID:-$B}" ] && printf 'build\t%s\n' "${BUILD_ID:-$B}"; [ -n "$T" ] && printf 'think_check\t%s\n' "$T"; true; } >> "$ROOT/pilot_jobs.tsv"
+  { [ -n "${BUILD_ID:-$B}" ] && printf 'build\t%s\n' "${BUILD_ID:-$B}"; [ -n "${THINK_CHECK_ID:-$T}" ] && printf 'think_check\t%s\n' "${THINK_CHECK_ID:-$T}"; true; } >> "$ROOT/pilot_jobs.tsv"
   if [ -f "$V9_ONNX" ] && [ -f "$V9_PT" ]; then
     mkdir -p "$ROOT/models" "$ROOT/artifacts/twin-s-clock-w2w" "$ROOT/artifacts/${V9_NAME}" "$ROOT/artifacts/twin-s-clock-it13"
     [ -f "$ROOT/models/twin-s-clock-w2w.onnx" ] || cp "$V9_ONNX" "$ROOT/models/twin-s-clock-w2w.onnx"
@@ -254,8 +285,8 @@ if [ "$DRY_RUN" != 1 ]; then
     [ -f "$ROOT/artifacts/${V9_NAME}/${V9_NAME}.pt" ] || cp "$V9_PT" "$ROOT/artifacts/${V9_NAME}/${V9_NAME}.pt"
     [ -f "$IT13_ONNX" ] && [ ! -f "$ROOT/models/twin-s-clock-it13.onnx" ] && cp "$IT13_ONNX" "$ROOT/models/twin-s-clock-it13.onnx"
     [ -f "$IT13_PT" ] && [ ! -f "$ROOT/artifacts/twin-s-clock-it13/twin-s-clock-it13.pt" ] && cp "$IT13_PT" "$ROOT/artifacts/twin-s-clock-it13/twin-s-clock-it13.pt"
-    if [ -n "$START_FROM_RUN" ] && [ -f "$PWD/$RUNS_DIR/$START_FROM_RUN/models/twin-s-clock-w2w-it0.onnx" ]; then
-      [ -f "$ROOT/models/twin-s-clock-w2w-it0.onnx" ] || cp "$PWD/$RUNS_DIR/$START_FROM_RUN/models/twin-s-clock-w2w-it0.onnx" "$ROOT/models/twin-s-clock-w2w-it0.onnx"
+    if [ -n "${SRC_ROOT:-}" ] && [ -f "$SRC_ROOT/models/twin-s-clock-w2w-it0.onnx" ]; then
+      [ -f "$ROOT/models/twin-s-clock-w2w-it0.onnx" ] || cp "$SRC_ROOT/models/twin-s-clock-w2w-it0.onnx" "$ROOT/models/twin-s-clock-w2w-it0.onnx"
     elif [ -f "$IT13_ONNX" ]; then
       [ -f "$ROOT/models/twin-s-clock-w2w-it0.onnx" ] || cp "$IT13_ONNX" "$ROOT/models/twin-s-clock-w2w-it0.onnx"
     fi
@@ -276,7 +307,7 @@ if [ -f "$g2root/gate2/wave2.json" ] && [ -f "$V9_ONNX" ]; then
          GATE2_FREE_K="$GATE2_FREE_K" GATE2_EQUAL_K="$GATE2_EQUAL_K" GATE2_SEED_BASE="$GATE2_SEED_BASE"
          GATE2_OPP_SIT="$GATE2_OPP_SIT" GATE2_ARMS="equal free" GATE2_RULES=real
          GATE2_FREE_SMART_PRUNING="$GATE2_FREE_SMART_PRUNING" DRY_RUN="$DRY_RUN")
-  [ -n "$START_FROM_RUN" ] && g2env+=(GATE2_REUSE_ROOT="$RUNS_DIR/$START_FROM_RUN")
+  [ -n "$GATE2_REUSE_SRC" ] && g2env+=(GATE2_REUSE_ROOT="$RUNS_DIR/$GATE2_REUSE_SRC")
   [ -n "$B" ] && g2env+=(SBATCH_DEPENDENCY="afterok:$B")
   env "${g2env[@]}" bash "$GATE2_SCRIPT" "$g2root" incumbent "$V9_ONNX" \
     || echo "warning: $GATE2_SCRIPT failed for incumbent; rl-loop submits it at gate2" >&2
