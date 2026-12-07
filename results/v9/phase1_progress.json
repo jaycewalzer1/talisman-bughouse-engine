@@ -1,7 +1,7 @@
 {
   "phase": "Phase 1 (v9_p1)",
   "exists": true,
-  "gpu_hours_used": 0.0,
+  "gpu_hours_used": 101.8,
   "stopped_reason": null,
   "iterations_completed": 0,
   "total_selfplay_games": 0,

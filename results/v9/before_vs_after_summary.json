@@ -1,61 +1,94 @@
 {
   "rows": {
     "before/stock_equal_120s": {
-      "games": 125,
+      "games": 400,
       "target_games": 400,
-      "pairs": 61,
+      "pairs": 200,
       "errors": 0,
-      "wins": 54,
-      "draws": 2,
-      "losses": 69,
-      "score": 0.44,
+      "wins": 155,
+      "draws": 5,
+      "losses": 240,
+      "score": 0.3937,
       "ci95": [
-        0.3465,
-        0.5223
+        0.3453,
+        0.4422
       ],
-      "elo": -41.9
+      "elo": -75.0
     },
     "before/stock_real_120s": {
-      "games": 119,
+      "games": 400,
       "target_games": 400,
-      "pairs": 59,
+      "pairs": 200,
       "errors": 0,
-      "wins": 117,
-      "draws": 2,
-      "losses": 0,
-      "score": 0.9916,
+      "wins": 394,
+      "draws": 5,
+      "losses": 1,
+      "score": 0.9912,
       "ci95": [
-        0.9799,
-        1.0
+        0.984,
+        0.9985
       ],
-      "elo": 828.8
+      "elo": 821.7
     },
     "before/durative_equal_120s": {
+      "games": 200,
+      "target_games": 200,
+      "pairs": 100,
+      "errors": 0,
+      "wins": 48,
+      "draws": 6,
+      "losses": 146,
+      "score": 0.255,
+      "ci95": [
+        0.1939,
+        0.3161
+      ],
+      "elo": -186.2
+    },
+    "before/fairy_nnue_equal_120s": {
+      "games": 25,
+      "target_games": 200,
+      "pairs": 11,
+      "errors": 0,
+      "wins": 18,
+      "draws": 1,
+      "losses": 6,
+      "score": 0.74,
+      "ci95": [
+        0.5595,
+        0.8496
+      ],
+      "elo": 181.7
+    },
+    "before/fairy_nnue_real_120s": {
       "games": 18,
       "target_games": 200,
       "pairs": 8,
       "errors": 0,
-      "wins": 3,
+      "wins": 15,
       "draws": 0,
-      "losses": 15,
-      "score": 0.1667,
+      "losses": 3,
+      "score": 0.8333,
       "ci95": [
-        0.0082,
-        0.3668
+        0.5547,
+        1.0
       ],
-      "elo": -279.6
+      "elo": 279.6
     },
-    "before/fairy_nnue_equal_120s": {
-      "games": 1,
+    "before/fairy_classic_equal_120s": {
+      "games": 20,
       "target_games": 200,
-      "pairs": 0,
+      "pairs": 8,
       "errors": 0,
-      "wins": 1,
+      "wins": 15,
       "draws": 0,
-      "losses": 0,
-      "score": 1.0,
-      "ci95": null,
-      "elo": -0.0
+      "losses": 5,
+      "score": 0.75,
+      "ci95": [
+        0.5648,
+        0.9352
+      ],
+      "elo": 190.8
     }
   },
   "comparisons": {}
