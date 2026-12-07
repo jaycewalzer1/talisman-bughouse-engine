@@ -52,7 +52,7 @@ from hivemind.domain.wide_planes import PIECE_LETTERS, SEATS as W2_SEATS, WideTi
 STD_VAL = {"P": 1, "N": 3, "B": 3, "R": 5, "Q": 9}
 FOLKLORE_VAL = {"P": 1.0, "N": 2.0, "B": 2.0, "R": 2.0, "Q": 4.0}
 PIECE_TYPES = {"P": chess.PAWN, "N": chess.KNIGHT, "B": chess.BISHOP, "R": chess.ROOK, "Q": chess.QUEEN}
-POLICY_MAP = make_map()
+POLICY_SIZE = len(make_map())
 PASS_IDX = 0
 DIAGONALS_S = (-30, -15, -5, 0, 5, 15, 30)
 CLOCK_LEVELS_S = (120, 60, 20)
@@ -103,6 +103,15 @@ def opening_posture(op_name: str) -> str:
     return "Other"
 
 
+def _clone_bb(bb: BughouseBoard) -> BughouseBoard:
+    out = BughouseBoard.__new__(BughouseBoard)
+    out.boards = [bb.boards[0].copy(stack=False), bb.boards[1].copy(stack=False)]
+    out.times = [t.copy() for t in bb.times]
+    out.board_order = list(bb.board_order[-4:])
+    out.move_history = list(bb.move_history[-4:])
+    return out
+
+
 def king_exposure_score(board: BughouseBoard) -> int:
     """Count open/missing pawn-shield squares + enemy pieces near both kings (proxy for tactical sharpness)."""
     score = 0
@@ -126,6 +135,51 @@ def king_exposure_score(board: BughouseBoard) -> int:
 # ---------------------------------------------------------------------------
 # 2. Online BPGN Corpus Mining + Position Sampling
 # ---------------------------------------------------------------------------
+
+ELO_BANDS = (
+    (0, 1499, "<1500"),
+    (1500, 1699, "1500-1699"),
+    (1700, 1899, "1700-1899"),
+    (1900, 2099, "1900-2099"),
+    (2100, 2299, "2100-2299"),
+    (2300, 9999, "2300+"),
+)
+
+
+def elo_band(elo: int | None) -> str | None:
+    if elo is None or elo <= 0:
+        return None
+    for lo, hi, label in ELO_BANDS:
+        if lo <= elo <= hi:
+            return label
+    return "2300+"
+
+
+def _ols_trend(xs: list[float], ys: list[float], scale_x: float = 100.0) -> dict | None:
+    """Linear trend of y on x (slope per +scale_x Elo, Pearson r, t-stat)."""
+    if len(xs) < 10:
+        return None
+    x = np.asarray(xs, dtype=np.float64)
+    y = np.asarray(ys, dtype=np.float64)
+    xm, ym = x.mean(), y.mean()
+    dx, dy = x - xm, y - ym
+    sxx = float((dx * dx).sum())
+    syy = float((dy * dy).sum())
+    if sxx <= 1e-9 or syy <= 1e-12:
+        return None
+    slope = float((dx * dy).sum() / sxx)
+    r = float((dx * dy).sum() / math.sqrt(sxx * syy))
+    n = len(xs)
+    se_r = math.sqrt(max(0.0, 1.0 - r * r) / max(1, n - 2))
+    t_stat = r / se_r if se_r > 1e-9 else 0.0
+    return {
+        "n": n,
+        "slope_per_100_elo": round(slope * scale_x, 4),
+        "pearson_r": round(r, 4),
+        "t_stat": round(t_stat, 2),
+        "mean_y": round(float(ym), 4),
+    }
+
 
 def rating_tier(min_elo: int | None) -> str:
     if min_elo is None or min_elo <= 0:
@@ -157,6 +211,17 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
     tabiya_pairs: dict[str, list[float]] = defaultdict(list)      # exact (OpA, OpB)
     sampled_master_positions: list[dict] = []
     sampled_master_moves: list[dict] = []
+    sampled_band_moves: dict[str, list[dict]] = defaultdict(list)
+
+    band_stats: dict[str, dict] = {lbl: {
+        "games": 0, "plies": [], "duration_s": [], "think_ms": [],
+        "drop_opp": 0, "drops": 0, "stall_8s": 0, "total_moves": 0,
+        "endings": Counter(), "drop_mates": 0, "mates_total": 0,
+        "died_holding_5plus": 0, "solid_openings": 0, "openings_n": 0,
+        "hold_s_all": [], "held_total": 0, "held_never": 0,
+    } for _, _, lbl in ELO_BANDS}
+    trend_rows: list[dict] = []   # per rated game with all 4 Elos known
+    asym_rows: list[tuple[float, float, float, float]] = []  # (d_mean_100, d_min_100, d_max_100, w_win)
 
     total_seen = 0
     accepted = 0
@@ -177,12 +242,29 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
                 reject_counts["non_standard_tc"] += 1
                 continue
             accepted += 1
-            elos = [v for v in bpgn_mod.ratings(g.tags).values() if v]
+            seat_elos = bpgn_mod.ratings(g.tags)
+            elos = [v for v in seat_elos.values() if v]
             min_elo = min(elos) if len(elos) == 4 else None
             mean_elo = int(round(sum(elos) / 4)) if len(elos) == 4 else None
+            g_band = elo_band(mean_elo)
+            bst = band_stats.get(g_band) if g_band else None
             tier = rating_tier(min_elo)
             st = tier_stats[tier]
             st["games"] += 1
+            if bst is not None:
+                bst["games"] += 1
+                bst["plies"].append(len(g.moves))
+                if rep.times_ms:
+                    bst["duration_s"].append(max(rep.times_ms) / 1000.0)
+                bst["endings"][rep.termination] += 1
+                # Team rating asymmetry: Team 0 = (Aw, Bb), Team 1 = (Ab, Bw)
+                t0_elos = (seat_elos["Aw"], seat_elos["Bb"])
+                t1_elos = (seat_elos["Ab"], seat_elos["Bw"])
+                if rep.winner in (0, 1):
+                    d_mean = (0.5 * sum(t0_elos) - 0.5 * sum(t1_elos)) / 100.0
+                    d_spread = (abs(t0_elos[0] - t0_elos[1]) - abs(t1_elos[0] - t1_elos[1])) / 100.0
+                    d_min = (min(t0_elos) - min(t1_elos)) / 100.0
+                    asym_rows.append((d_mean, d_spread, d_min, 1.0 if rep.winner == 0 else 0.0))
 
             w_score = 1.0 if rep.winner == 0 else (0.0 if rep.winner == 1 else 0.5)
             if rep.winner == 0:
@@ -200,6 +282,11 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
             raw_mvs = [(m.board, m.color, m.san) for m in g.moves[:16]]
             op_a = classify_single_board_opening(raw_mvs, 0)
             op_b = classify_single_board_opening(raw_mvs, 1)
+            if bst is not None:
+                for op_x in (op_a, op_b):
+                    bst["openings_n"] += 1
+                    if opening_posture(op_x) == "Solid/Feeder":
+                        bst["solid_openings"] += 1
             if min_elo and min_elo >= 1800:
                 openings_single[op_a].append(w_score)
                 pair_key = f"A:{opening_posture(op_a)} + B:{opening_posture(op_b)}"
@@ -217,10 +304,13 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
             first_blood_team = None
             early_drop_team = None
             recent_lands: list[tuple[str, str, int]] = []  # (seat_name, piece_letter, land_ts_ms)
+            g_drop_opp = g_drops = g_stalls = 0
 
             for idx, m in enumerate(g.moves):
                 single = bboard.boards[m.board]
                 seat = bpgn_mod.seat_of(m.board, m.color)
+                mover_elo = seat_elos.get(W2_SEATS[seat])
+                mover_band = elo_band(mover_elo)
                 team_color = bpgn_mod.team_of_seat(seat)  # chess.WHITE = Team 0 (Aw+Bb)
                 now_ms = rep.times_ms[idx]
                 think_ms = rep.think_ms[idx]
@@ -229,17 +319,33 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
                 # Current pocket before move
                 pock_before = sum(STD_VAL[ch] * single.pockets[m.color].count(PIECE_TYPES[ch]) for ch in "PNBRQ")
                 is_drop = parsed.drop is not None
+                if bst is not None:
+                    bst["total_moves"] += 1
+                    bst["think_ms"].append(think_ms)
+                    if think_ms >= 8000:
+                        bst["stall_8s"] += 1
+                        g_stalls += 1
                 if pock_before > 0:
                     st["drop_opp"] += 1
+                    g_drop_opp += 1
+                    if bst is not None:
+                        bst["drop_opp"] += 1
                     if is_drop:
                         st["drops"] += 1
+                        g_drops += 1
+                        if bst is not None:
+                            bst["drops"] += 1
                 if is_drop and idx < 10 and early_drop_team is None:
                     early_drop_team = 0 if team_color == chess.WHITE else 1
 
-                # Sample master positions (2000+ mean Elo) for neural counterfactual & divergence audit
-                if (mean_elo and mean_elo >= 2000 and 8 <= idx <= 60
-                        and parsed.promotion not in (chess.ROOK, chess.BISHOP)):
-                    # Running clocks just before move decision
+                # Sample moves across ALL rating bands (for neural alignment trend) + 2000+ master positions
+                want_band = (mover_band is not None and 8 <= idx <= 60
+                             and parsed.promotion not in (chess.ROOK, chess.BISHOP)
+                             and len(sampled_band_moves[mover_band]) < 220 and rng.random() < 0.06)
+                want_master = (mean_elo and mean_elo >= 2000 and 8 <= idx <= 60
+                               and parsed.promotion not in (chess.ROOK, chess.BISHOP)
+                               and len(sampled_master_moves) < sample_positions_n * 3 and rng.random() < 0.08)
+                if want_band or want_master:
                     run_clocks = list(clocks)
                     el_a = max(0, (now_ms - think_ms) - board_last_ms[0])
                     el_b = max(0, (now_ms - think_ms) - board_last_ms[1])
@@ -250,30 +356,34 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
                     mt_w = int(np.mean(team_thinks[chess.WHITE][-10:])) if team_thinks[chess.WHITE] else 1500
                     mt_b = int(np.mean(team_thinks[chess.BLACK][-10:])) if team_thinks[chess.BLACK] else 1500
                     mt_map = {chess.WHITE: max(100, mt_w), chess.BLACK: max(100, mt_b)}
-
-                    if len(sampled_master_moves) < sample_positions_n * 3 and rng.random() < 0.08:
-                        sampled_master_moves.append({
-                            "board_copy": bboard.copy(),
-                            "mover_board": m.board,
-                            "mover_color": m.color,
-                            "team_color": team_color,
-                            "uci": parsed.uci(),
-                            "san": m.san,
-                            "is_drop": is_drop,
-                            "ply": idx,
-                            "pocket_before": pock_before,
-                            "clocks_ms": list(run_clocks),
-                            "seat_clocks_dict": seat_clocks_dict,
-                            "elapsed_ms": (float(el_a), float(el_b)),
-                            "landings": land_rel,
-                            "move_time_map": mt_map,
-                            "mean_elo": mean_elo,
-                            "base_ms": base_ms,
-                            "outcome": (1.0 if rep.winner == 0 else (-1.0 if rep.winner == 1 else 0.0))
-                                       * (1.0 if team_color == chess.WHITE else -1.0),
-                        })
+                    rec_item = {
+                        "board_copy": _clone_bb(bboard),
+                        "mover_board": m.board,
+                        "mover_color": m.color,
+                        "mover_elo": mover_elo,
+                        "mover_band": mover_band,
+                        "team_color": team_color,
+                        "uci": parsed.uci(),
+                        "san": m.san,
+                        "is_drop": is_drop,
+                        "ply": idx,
+                        "pocket_before": pock_before,
+                        "clocks_ms": list(run_clocks),
+                        "seat_clocks_dict": seat_clocks_dict,
+                        "elapsed_ms": (float(el_a), float(el_b)),
+                        "landings": land_rel,
+                        "move_time_map": mt_map,
+                        "mean_elo": mean_elo,
+                        "base_ms": base_ms,
+                        "outcome": (1.0 if rep.winner == 0 else (-1.0 if rep.winner == 1 else 0.0))
+                                   * (1.0 if team_color == chess.WHITE else -1.0),
+                    }
+                    if want_band:
+                        sampled_band_moves[mover_band].append(rec_item)
+                    if want_master:
+                        sampled_master_moves.append(rec_item)
                         if len(sampled_master_positions) < sample_positions_n and idx >= 12:
-                            sampled_master_positions.append(sampled_master_moves[-1])
+                            sampled_master_positions.append(rec_item)
 
                 # Track captures -> partner pocket arrivals
                 if not is_drop and single.is_capture(parsed):
@@ -285,6 +395,8 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
                     if cap_sym in STD_VAL:
                         held_q[partner][cap_sym].append((now_ms, own_mv_cnt[partner]))
                         st["held_total"][cap_sym] += 1
+                        if bst is not None:
+                            bst["held_total"] += 1
                         recent_lands.append((W2_SEATS[partner], cap_sym, now_ms))
                     if first_blood_team is None:
                         first_blood_team = 0 if team_color == chess.WHITE else 1
@@ -295,6 +407,8 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
                          t0, m0 = held_q[seat][sym].pop(0)
                          st["hold_ms"][sym].append(max(0, now_ms - t0))
                          st["hold_moves"][sym].append(max(1, own_mv_cnt[seat] + 1 - m0))
+                         if bst is not None:
+                             bst["hold_s_all"].append(max(0, now_ms - t0) / 1000.0)
 
                 bboard.push(m.board, parsed)
                 own_mv_cnt[seat] += 1
@@ -306,6 +420,26 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
             for s in range(4):
                 for sym, q in held_q[s].items():
                     st["held_never"][sym] += len(q)
+                    if bst is not None:
+                        bst["held_never"] += len(q)
+
+            is_drop_mate = bool(rep.termination == "checkmate" and g.moves and "@" in g.moves[-1].san)
+            if bst is not None and is_drop_mate:
+                bst["drop_mates"] += 1
+
+            if mean_elo is not None and len(g.moves) >= 8:
+                trend_rows.append({
+                    "elo": float(mean_elo),
+                    "plies": float(len(g.moves)),
+                    "dur_s": float(max(rep.times_ms) / 1000.0) if rep.times_ms else 0.0,
+                    "mean_think_s": float(np.mean(rep.think_ms)) / 1000.0 if rep.think_ms else 0.0,
+                    "drop_rate_pct": (100.0 * g_drops / g_drop_opp) if g_drop_opp >= 4 else None,
+                    "stall_8s_pct": 100.0 * g_stalls / len(g.moves),
+                    "flag_pct": 100.0 if rep.termination == "flag" else 0.0,
+                    "resign_pct": 100.0 if rep.termination == "resign" else 0.0,
+                    "drop_mate_pct": 100.0 if is_drop_mate else 0.0,
+                    "solid_op_pct": 50.0 * sum(opening_posture(x) == "Solid/Feeder" for x in (op_a, op_b)),
+                })
 
             if first_blood_team is not None and rep.winner in (0, 1):
                 st["first_blood_games"] += 1
@@ -326,6 +460,10 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
                         st["mated_pocket_pts"].append(p_pts)
                         if p_pts >= 5:
                             st["died_holding_5plus"] += 1
+                        if bst is not None:
+                            bst["mates_total"] += 1
+                            if p_pts >= 5:
+                                bst["died_holding_5plus"] += 1
 
             if accepted >= max_accepted:
                 break
@@ -384,17 +522,89 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
         key=lambda r: -r["games"],
     )[:15]
 
+    elo_bands_out = {}
+    for _, _, blbl in ELO_BANDS:
+        bst = band_stats[blbl]
+        gn = bst["games"]
+        if not gn:
+            continue
+        ends = bst["endings"]
+        elo_bands_out[blbl] = {
+            "games": gn,
+            "median_plies": round(float(np.median(bst["plies"])), 1) if bst["plies"] else None,
+            "median_duration_s": round(float(np.median(bst["duration_s"])), 1) if bst["duration_s"] else None,
+            "mean_think_s": round(float(np.mean(bst["think_ms"])) / 1000.0, 2) if bst["think_ms"] else None,
+            "stall_8s_pct": round(100.0 * bst["stall_8s"] / bst["total_moves"], 2) if bst["total_moves"] else None,
+            "drop_rate_pct": round(100.0 * bst["drops"] / bst["drop_opp"], 1) if bst["drop_opp"] else None,
+            "median_hold_s": round(float(np.median(bst["hold_s_all"])), 2) if bst["hold_s_all"] else None,
+            "never_dropped_pct": round(100.0 * bst["held_never"] / bst["held_total"], 1) if bst["held_total"] else None,
+            "died_holding_5plus_pct": round(100.0 * bst["died_holding_5plus"] / bst["mates_total"], 1) if bst["mates_total"] else None,
+            "drop_mate_pct": round(100.0 * bst["drop_mates"] / gn, 1),
+            "checkmate_pct": round(100.0 * ends.get("checkmate", 0) / gn, 1),
+            "resign_pct": round(100.0 * ends.get("resign", 0) / gn, 1),
+            "flag_pct": round(100.0 * ends.get("flag", 0) / gn, 1),
+            "solid_opening_pct": round(100.0 * bst["solid_openings"] / bst["openings_n"], 1) if bst["openings_n"] else None,
+        }
+
+    trend_metrics = {}
+    for key, desc in (
+        ("mean_think_s", "Mean think time per move (seconds)"),
+        ("stall_8s_pct", "Intentional sit / deep-think turns >= 8s (%)"),
+        ("drop_rate_pct", "Drop rate when holding non-empty pocket (%)"),
+        ("plies", "Game length (total plies across both boards)"),
+        ("dur_s", "Wall-clock game duration (seconds)"),
+        ("flag_pct", "Games decided by clock flag (%)"),
+        ("resign_pct", "Games decided by resignation (%)"),
+        ("drop_mate_pct", "Games ending in a drop-checkmate @# (%)"),
+        ("solid_op_pct", "Solid/Feeder opening selection (%)"),
+    ):
+        pts = [(r["elo"], r[key]) for r in trend_rows if r.get(key) is not None]
+        if len(pts) >= 20:
+            tr = _ols_trend([p[0] for p in pts], [p[1] for p in pts], scale_x=100.0)
+            if tr is not None:
+                trend_metrics[key] = {"metric": desc, **tr}
+
+    team_asymmetry = None
+    if len(asym_rows) >= 50:
+        arr = np.asarray(asym_rows, dtype=np.float64)
+        # Model: win ~ b0 + b_mean * d_mean_100 + b_spread * d_spread_100
+        X = np.column_stack([arr[:, 0], arr[:, 1], np.ones(len(arr))])
+        y = arr[:, 3]
+        beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+        residuals = y - X @ beta
+        s2 = float((residuals ** 2).sum() / max(1, len(arr) - 3))
+        cov = s2 * np.linalg.pinv(X.T @ X)
+        se = np.sqrt(np.maximum(0.0, np.diag(cov)))
+        # Also evaluate equal-mean-Elo games (|d_mean| <= 0.35 = 35 Elo) where one team has >=250 Elo wider gap
+        eq_sub = [r for r in asym_rows if abs(r[0]) <= 0.35 and abs(r[1]) >= 2.0]
+        uneven_wins = [r[3] if r[1] > 0 else (1.0 - r[3]) for r in eq_sub]
+        team_asymmetry = {
+            "games": len(asym_rows),
+            "win_pct_per_100_mean_elo": round(100.0 * float(beta[0]), 2),
+            "win_pct_per_100_partner_gap": round(100.0 * float(beta[1]), 2),
+            "partner_gap_se": round(100.0 * float(se[1]), 2),
+            "partner_gap_t_stat": round(float(beta[1] / se[1]), 2) if se[1] > 1e-9 else 0.0,
+            "equal_mean_uneven_team_games": len(uneven_wins),
+            "uneven_team_win_pct_at_equal_mean": round(100.0 * float(np.mean(uneven_wins)), 1) if uneven_wins else None,
+        }
+
+    all_band_moves = [m for _, _, blbl in ELO_BANDS for m in sampled_band_moves.get(blbl, [])]
+
     return {
         "files_read": len(paths),
         "games_scanned": total_seen,
         "games_accepted_real_rules": accepted,
         "reject_reasons": dict(reject_counts.most_common(10)),
         "tiers": tiers_out,
+        "elo_bands": elo_bands_out,
+        "rating_trend_lines": trend_metrics,
+        "team_rating_asymmetry": team_asymmetry,
         "openings_1800plus": op_single_table,
         "team_posture_synergy_1800plus": op_posture_table,
         "top_coupled_tabiyas_1800plus": top_tabiyas,
         "_sampled_positions": sampled_master_positions,
         "_sampled_moves": sampled_master_moves,
+        "_sampled_band_moves": all_band_moves,
     }
 
 
@@ -403,48 +613,39 @@ def parse_online_bpgn_corpus(paths: list[str], max_accepted: int = 4000, sample_
 # ---------------------------------------------------------------------------
 
 def _move_to_policy_idx(uci_move: str, board_turn: bool) -> int | None:
-    """Map UCI move string on `board` to 4672 policy index (+1 offset for pass=0)."""
+    """Map UCI move string on `board` to 0..4671 policy index via bpgn.policy_index."""
     if uci_move in ("pass", "0000", "@@@@"):
         return PASS_IDX
-    key = uci_move
-    if board_turn == chess.BLACK:
-        # Mirror ranks 1..8 <-> 8..1 for black's canonical perspective
-        if "@" in uci_move:
-            p, sq = uci_move.split("@")
-            r = str(9 - int(sq[1]))
-            key = f"{p.upper()}@{sq[0]}{r}"
-        else:
-            f1, r1, f2, r2 = uci_move[0], str(9 - int(uci_move[1])), uci_move[2], str(9 - int(uci_move[3]))
-            key = f"{f1}{r1}{f2}{r2}{uci_move[4:]}"
-    elif "@" in uci_move:
-        p, sq = uci_move.split("@")
-        key = f"{p.upper()}@{sq}"
-    idx = POLICY_MAP.get(key)
-    return None if idx is None else idx + 1
+    idx = bpgn_mod.policy_index(chess.Move.from_uci(uci_move), board_turn)
+    return None if idx < 0 else idx
 
 
 def _legal_policy_mask_and_moves(single_board: chess.Board) -> tuple[np.ndarray, dict[int, str]]:
-    """Boolean mask [4673] (index 0 = pass, 1..4672 = moves) and {idx: san} for legal moves."""
-    mask = np.zeros(len(POLICY_MAP) + 1, dtype=bool)
+    """Boolean mask [4672] (index 0 = pass, 1..4671 = moves) and {idx: san} for legal moves."""
+    mask = np.zeros(POLICY_SIZE, dtype=bool)
     mask[PASS_IDX] = True
     idx_to_san: dict[int, str] = {PASS_IDX: "sit(pass)"}
     for mv in single_board.legal_moves:
-        if mv.promotion in (chess.ROOK, chess.BISHOP):
-            continue
-        idx = _move_to_policy_idx(mv.uci(), single_board.turn)
-        if idx is not None:
+        idx = bpgn_mod.policy_index(mv, single_board.turn)
+        if idx >= 0:
             mask[idx] = True
             idx_to_san[idx] = single_board.san(mv)
     return mask, idx_to_san
 
 
 def _encode_item(board: BughouseBoard, team_color: bool, clocks_ms: list[int],
-                 elapsed_ms: tuple[float, float], landings: list, move_time_map: dict) -> np.ndarray:
+                 elapsed_ms: tuple[float, float], landings: list, move_time_map: dict,
+                 sit_plane: str = "always") -> np.ndarray:
     lead = bpgn_mod.lead_plane_value(clocks_ms, team_color, move_time_map)
     speed = bpgn_mod.speed_plane_value(team_color, move_time_map)
     seat_dict = {W2_SEATS[i]: float(max(100, clocks_ms[i])) for i in range(4)}
     wt = WideTiming(seat_clocks_ms=seat_dict, elapsed_ms=elapsed_ms, landings=landings)
-    return board2planes_wide(board, team_color, lead_plane=lead, speed_plane=speed, timing=wt)
+    planes = board2planes_wide(board, team_color, lead_plane=lead, speed_plane=speed, timing=wt)
+    # Channel 31 in each 65-channel board block is SitPlane (`always` = 1.0 under real bughouse rules)
+    sit_val = 1.0 if sit_plane == "always" else (1.0 if lead > 0 else 0.0)
+    planes[31, :, :] = sit_val
+    planes[65 + 31, :, :] = sit_val
+    return planes
 
 
 class OnnxTheoryModel:
@@ -490,6 +691,7 @@ class OnnxTheoryModel:
 
 
 def probe_neural_theory(model: OnnxTheoryModel, positions: list[dict], moves_sample: list[dict],
+                        band_moves: list[dict] | None = None,
                         max_pos: int = 240, max_moves: int = 600) -> dict:
     """Run batched counterfactual piece-value, clock-exchange, sit-curve, and human-divergence probes."""
     pos_sub = positions[:max_pos]
@@ -497,12 +699,10 @@ def probe_neural_theory(model: OnnxTheoryModel, positions: list[dict], moves_sam
     if not pos_sub:
         return {"error": "no master positions available to probe"}
 
-    # --- A. Pocket Piece Counterfactuals & On-Board Regression ---
+    # --- A. Causal Pocket Piece vs. On-Board Counterfactuals ---
     base_planes = []
     cf_planes = []
-    cf_meta = []  # (pos_idx, piece_sym, exposure_high)
-    onboard_diffs = []
-    pocket_diffs = []
+    cf_meta = []       # (pos_idx, kind, piece_sym, exposure_high) where kind in ("pocket_add", "board_remove")
 
     for i, item in enumerate(pos_sub):
         b0: BughouseBoard = item["board_copy"]
@@ -511,52 +711,49 @@ def probe_neural_theory(model: OnnxTheoryModel, positions: list[dict], moves_sam
         p0 = _encode_item(b0, tc, item["clocks_ms"], item["elapsed_ms"], item["landings"], item["move_time_map"])
         base_planes.append(p0)
 
-        # Material features for observational regression comparison
-        our_ob = their_ob = our_pk = their_pk = 0
-        for b_idx in (0, 1):
-            s_b = b0.boards[b_idx]
-            our_c = chess.WHITE if (b_idx == 0 and tc == chess.WHITE) or (b_idx == 1 and tc == chess.BLACK) else chess.BLACK
-            for sym, pt in PIECE_TYPES.items():
-                our_ob += STD_VAL[sym] * len(s_b.pieces(pt, our_c))
-                their_ob += STD_VAL[sym] * len(s_b.pieces(pt, not our_c))
-                our_pk += STD_VAL[sym] * s_b.pockets[our_c].count(pt)
-                their_pk += STD_VAL[sym] * s_b.pockets[not our_c].count(pt)
-        onboard_diffs.append(our_ob - their_ob)
-        pocket_diffs.append(our_pk - their_pk)
-
-        # Add +1 piece to our Board A seat's pocket (and Board B partner's pocket)
+        # 1) Counterfactual +1 piece in our pockets (Board A & Board B)
         for b_idx in (0, 1):
             our_c = chess.WHITE if (b_idx == 0 and tc == chess.WHITE) or (b_idx == 1 and tc == chess.BLACK) else chess.BLACK
             for sym, pt in PIECE_TYPES.items():
-                b_cf = b0.copy()
+                b_cf = _clone_bb(b0)
                 b_cf.boards[b_idx].pockets[our_c].add(pt)
                 cf_planes.append(_encode_item(b_cf, tc, item["clocks_ms"], item["elapsed_ms"],
                                               item["landings"], item["move_time_map"]))
-                cf_meta.append((i, sym, exp_high))
+                cf_meta.append((i, "pocket_add", sym, exp_high))
+
+            # 2) Causal on-board counterfactual: remove 1 of our own non-king pieces of each present type from the board
+            for sym, pt in PIECE_TYPES.items():
+                sqs = list(b0.boards[b_idx].pieces(pt, our_c))
+                if sqs:
+                    b_rm = _clone_bb(b0)
+                    b_rm.boards[b_idx].remove_piece_at(sqs[0])
+                    if not b_rm.boards[b_idx].is_check():
+                        cf_planes.append(_encode_item(b_rm, tc, item["clocks_ms"], item["elapsed_ms"],
+                                                      item["landings"], item["move_time_map"]))
+                        cf_meta.append((i, "board_remove", sym, exp_high))
 
     base_out = model.infer(np.stack(base_planes))
     base_v = base_out["value"][:, 0]
     cf_out = model.infer(np.stack(cf_planes))
     cf_v = cf_out["value"][:, 0]
 
-    # Least-squares slope of base_v ~ [onboard_std_diff, pocket_std_diff] on unsaturated positions
-    unsat = np.abs(base_v) < 0.60
-    in_hand_vs_board_multiplier = None
-    if int(unsat.sum()) >= 20:
-        X = np.column_stack([np.array(onboard_diffs)[unsat], np.array(pocket_diffs)[unsat], np.ones(int(unsat.sum()))])
-        beta, *_ = np.linalg.lstsq(X, base_v[unsat], rcond=None)
-        if abs(beta[0]) > 1e-4:
-            in_hand_vs_board_multiplier = round(float(beta[1] / beta[0]), 2)
-
     dv_all = defaultdict(list)
     dv_closed = defaultdict(list)
     dv_open = defaultdict(list)
-    for (i, sym, exp_high), v_new in zip(cf_meta, cf_v):
+    dv_board = defaultdict(list)
+    for (i, kind, sym, exp_high), v_new in zip(cf_meta, cf_v):
         if abs(base_v[i]) >= 0.60:
             continue
-        dv = float(v_new - base_v[i])
-        dv_all[sym].append(dv)
-        (dv_open if exp_high else dv_closed)[sym].append(dv)
+        if kind == "pocket_add":
+            dv = float(v_new - base_v[i])
+            dv_all[sym].append(dv)
+            (dv_open if exp_high else dv_closed)[sym].append(dv)
+        else:
+            dv_board[sym].append(float(base_v[i] - v_new))
+
+    ratios = [float(np.mean(dv_all[s])) / float(np.mean(dv_board[s]))
+              for s in "PNBRQ" if dv_all[s] and dv_board[s] and float(np.mean(dv_board[s])) > 1e-4]
+    in_hand_vs_board_multiplier = round(float(np.mean(ratios)), 2) if ratios else None
 
     pawn_dv = float(np.mean(dv_all["P"])) if dv_all["P"] else 0.05
     pawn_closed = float(np.mean(dv_closed["P"])) if dv_closed["P"] else pawn_dv
@@ -567,10 +764,13 @@ def probe_neural_theory(model: OnnxTheoryModel, positions: list[dict], moves_sam
         m_all = float(np.mean(dv_all[sym])) if dv_all[sym] else 0.0
         m_cl = float(np.mean(dv_closed[sym])) if dv_closed[sym] else 0.0
         m_op = float(np.mean(dv_open[sym])) if dv_open[sym] else 0.0
+        m_bd = float(np.mean(dv_board[sym])) if dv_board[sym] else 0.0
         piece_table[sym] = {
             "folklore_pawns": FOLKLORE_VAL[sym],
             "standard_chess": STD_VAL[sym],
             "mean_dv": round(m_all, 4),
+            "on_board_dv": round(m_bd, 4),
+            "pocket_over_board_ratio": round(m_all / m_bd, 2) if m_bd > 1e-4 else None,
             "implied_pawns_overall": round(m_all / pawn_dv, 2) if abs(pawn_dv) > 1e-6 else None,
             "implied_pawns_closed_king": round(m_cl / pawn_closed, 2) if abs(pawn_closed) > 1e-6 else None,
             "implied_pawns_exposed_king": round(m_op / pawn_open, 2) if abs(pawn_open) > 1e-6 else None,
@@ -720,6 +920,76 @@ def probe_neural_theory(model: OnnxTheoryModel, positions: list[dict], moves_sam
 
     novelties.sort(key=lambda x: -(x["engine_prior"] - x["human_prior"]))
 
+    # --- D. Stratified Neural Alignment Trend Across All Rating Bands (<1500 -> 2300+) ---
+    alignment_by_band = {}
+    alignment_trend = {}
+    if band_moves:
+        bm_planes = [_encode_item(m["board_copy"], m["team_color"], m["clocks_ms"], m["elapsed_ms"],
+                                  m["landings"], m["move_time_map"]) for m in band_moves]
+        bm_out = model.infer(np.stack(bm_planes))
+        per_band_acc = defaultdict(lambda: {"n": 0, "top1": 0, "top3": 0, "drop_n": 0, "drop_top1": 0,
+                                            "prior_sum": 0.0, "missed_drop": 0, "reflex_drop": 0})
+        elo_pts, top1_pts, prior_pts = [], [], []
+        for idx_row, m in enumerate(band_moves):
+            b0 = m["board_copy"]
+            single = b0.boards[m["mover_board"]]
+            logits = bm_out["pi_a"][idx_row].copy() if m["mover_board"] == 0 else bm_out["pi_b"][idx_row].copy()
+            if "wait" in bm_out:
+                logits[PASS_IDX] += float(bm_out["wait"][idx_row, m["mover_board"]])
+            lmask, idx_to_san = _legal_policy_mask_and_moves(single)
+            h_idx = _move_to_policy_idx(m["uci"], m["mover_color"])
+            if h_idx is None or not lmask[h_idx]:
+                continue
+            lmask_mv = lmask.copy()
+            lmask_mv[PASS_IDX] = False
+            masked_mv = np.where(lmask_mv, logits, -1e9)
+            probs_mv = np.exp(masked_mv - masked_mv.max())
+            probs_mv /= probs_mv.sum()
+            ranked = np.argsort(-probs_mv)
+            eng_idx = int(ranked[0])
+            eng_san = idx_to_san.get(eng_idx, "?")
+            hit1 = int(h_idx == eng_idx)
+            hit3 = int(h_idx in ranked[:3])
+            hp = float(probs_mv[h_idx])
+
+            acc = per_band_acc[m["mover_band"]]
+            acc["n"] += 1
+            acc["top1"] += hit1
+            acc["top3"] += hit3
+            acc["prior_sum"] += hp
+            if m["is_drop"]:
+                acc["drop_n"] += 1
+                acc["drop_top1"] += hit1
+                if "@" not in eng_san and probs_mv[eng_idx] >= 0.35:
+                    acc["reflex_drop"] += 1
+            elif "@" in eng_san and probs_mv[eng_idx] >= 0.35:
+                acc["missed_drop"] += 1
+
+            if m.get("mover_elo"):
+                elo_pts.append(float(m["mover_elo"]))
+                top1_pts.append(100.0 * hit1)
+                prior_pts.append(100.0 * hp)
+
+        for _, _, blbl in ELO_BANDS:
+            acc = per_band_acc.get(blbl)
+            if not acc or not acc["n"]:
+                continue
+            n = acc["n"]
+            alignment_by_band[blbl] = {
+                "moves": n,
+                "top1_pct": round(100.0 * acc["top1"] / n, 1),
+                "top3_pct": round(100.0 * acc["top3"] / n, 1),
+                "mean_move_prob_pct": round(100.0 * acc["prior_sum"] / n, 1),
+                "drop_top1_pct": round(100.0 * acc["drop_top1"] / acc["drop_n"], 1) if acc["drop_n"] else None,
+                "missed_drop_tactic_pct": round(100.0 * acc["missed_drop"] / n, 1),
+                "premature_reflex_drop_pct": round(100.0 * acc["reflex_drop"] / n, 1),
+            }
+        if len(elo_pts) >= 30:
+            alignment_trend = {
+                "top1_vs_elo": _ols_trend(elo_pts, top1_pts, scale_x=100.0),
+                "move_prob_vs_elo": _ols_trend(elo_pts, prior_pts, scale_x=100.0),
+            }
+
     return {
         "model_label": model.label,
         "model_path": model.path,
@@ -729,6 +999,8 @@ def probe_neural_theory(model: OnnxTheoryModel, positions: list[dict], moves_sam
         "pocket_piece_values": piece_table,
         "clock_to_material_exchange": clock_exchange,
         "sit_vs_clock_curves": sit_table,
+        "alignment_by_elo_band": alignment_by_band,
+        "alignment_elo_trend": alignment_trend,
         "master_divergence": {
             "positions_evaluated": total_eval,
             "top1_agreement_pct": round(100.0 * top1_hits / total_eval, 1) if total_eval else None,
@@ -905,6 +1177,49 @@ def render_playbook(online: dict | None, models: list[dict], arenas: list[dict])
                 f"| {st['died_holding_5plus_pct']}% | {end_str} |"
             )
 
+        if online.get("elo_bands"):
+            md += [
+                "",
+                "### 1b. Fine-Grained Rating Progression (`<1500` -> `2300+` Grandmasters)",
+                "",
+                "| Mean Game Elo | Games | Mean Think/Mv | Sit >=8s% | Drop Rate% | Med Hold(s) | Never Dropped% | Drop-Mate% | Died w/ >=5pt% | Mate / Resign / Flag % | Solid Opening% |",
+                "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- | ---: |",
+            ]
+            for blbl, b in online["elo_bands"].items():
+                mrf = f"{b['checkmate_pct']:.0f}% / {b['resign_pct']:.0f}% / {b['flag_pct']:.0f}%"
+                md.append(
+                    f"| **`{blbl}`** | {b['games']} | {b['mean_think_s']}s | {b['stall_8s_pct']}% "
+                    f"| {b['drop_rate_pct']}% | {b['median_hold_s']}s | {b['never_dropped_pct']}% "
+                    f"| {b['drop_mate_pct']}% | {b['died_holding_5plus_pct']}% | {mrf} | {b['solid_opening_pct']}% |"
+                )
+
+        if online.get("rating_trend_lines"):
+            md += [
+                "",
+                "### 1c. Continuous Rating Trend Lines (OLS Linear Slope per `+100 Elo` Across All Rated Games)",
+                "",
+                "| Behavioral Metric | Corpus Mean | Slope per `+100 Elo` | Pearson `r` | `t`-stat |",
+                "| :--- | ---: | ---: | ---: | ---: |",
+            ]
+            for _, tr in online["rating_trend_lines"].items():
+                md.append(
+                    f"| {tr['metric']} | {tr['mean_y']:.2f} | **`{tr['slope_per_100_elo']:+.3f}`** "
+                    f"| `{tr['pearson_r']:+.3f}` | `{tr['t_stat']:+.1f}` |"
+                )
+
+        if online.get("team_rating_asymmetry"):
+            ta = online["team_rating_asymmetry"]
+            md += [
+                "",
+                "### 1d. Team Rating Asymmetry: Does the Stronger Player Carry, or Does the Weaker Board Get Farmed?",
+                f"- **Multivariate Win-Rate Regression (`{ta['games']:,}` decisive rated games):**",
+                f"  - **`+100` Team Mean Elo Advantage:** **`{ta['win_pct_per_100_mean_elo']:+.2f}%`** win rate",
+                f"  - **`+100` Partner Rating Gap (`|PartnerA - PartnerB|` holding Mean Elo constant):** "
+                f"**`{ta['win_pct_per_100_partner_gap']:+.2f}%` ± `{ta['partner_gap_se']:.2f}%`** (`t = {ta['partner_gap_t_stat']:+.2f}`)",
+                f"  - **Equal-Mean Matchups (`|TeamMeanDiff| <= 35 Elo`, one team has `>=200 Elo` wider internal gap, `n={ta['equal_mean_uneven_team_games']}`):** "
+                f"Uneven ('carry') team wins **`{ta['uneven_team_win_pct_at_equal_mean']}%`**.",
+            ]
+
         if "2100+ Masters" in online["tiers"]:
             hm = online["tiers"]["2100+ Masters"]["holding_by_piece"]
             md += [
@@ -967,7 +1282,7 @@ def render_playbook(online: dict | None, models: list[dict], arenas: list[dict])
                 "",
                 "#### Counterfactual Pocket Piece Values (Normalized to `1.00` = Pocket Pawn, Unsaturated `|V| < 0.6`)",
                 "",
-                "| Piece | Standard Chess | Human Folklore | Engine Overall (Pawns) | Closed King Shelter | Exposed / Tactical King | Raw Mean dV |",
+                "| Piece | Standard Chess | Human Folklore | Engine Pocket (Pawns) | Closed King | Exposed King | Pocket / On-Board Ratio |",
                 "| :---: | ---: | ---: | ---: | ---: | ---: | ---: |",
             ]
             for sym in "PNBRQ":
@@ -975,7 +1290,7 @@ def render_playbook(online: dict | None, models: list[dict], arenas: list[dict])
                 md.append(
                     f"| **{sym}** | {r['standard_chess']} | {r['folklore_pawns']:.1f} "
                     f"| **{r['implied_pawns_overall']}** | {r['implied_pawns_closed_king']} "
-                    f"| **{r['implied_pawns_exposed_king']}** | {r['mean_dv']:+.4f} |"
+                    f"| **{r['implied_pawns_exposed_king']}** | **{r['pocket_over_board_ratio']}x** |"
                 )
 
             md += [
@@ -1000,6 +1315,31 @@ def render_playbook(online: dict | None, models: list[dict], arenas: list[dict])
                 vals = [f"{100 * by_key[(lvl_s, d)]['mean_p_sit']:.1f}% (top1 {by_key[(lvl_s, d)]['sit_top1_pct']:.0f}%)"
                         for d in (-30, -15, 0, 15, 30)]
                 md.append(f"| **`{lvl_s}s`** | " + " | ".join(vals) + " |")
+
+            if mp.get("alignment_by_elo_band"):
+                md += [
+                    "",
+                    f"#### Engine Move-Agreement Trend Line by Human Rating Band (`{mp['model_label']}`)",
+                ]
+                tr_t1 = (mp.get("alignment_elo_trend") or {}).get("top1_vs_elo")
+                tr_pr = (mp.get("alignment_elo_trend") or {}).get("move_prob_vs_elo")
+                if tr_t1 and tr_pr:
+                    md.append(
+                        f"- **Rating-to-Engine Convergence Slope:** Top-1 agreement changes by **`{tr_t1['slope_per_100_elo']:+.2f}%` per `+100 Elo`** "
+                        f"(`t = {tr_t1['t_stat']:+.1f}`), and mean engine probability on the human's chosen move rises by "
+                        f"**`{tr_pr['slope_per_100_elo']:+.2f}%` per `+100 Elo`** (`t = {tr_pr['t_stat']:+.1f}`)."
+                    )
+                md += [
+                    "",
+                    "| Mover Elo Band | Moves | Top-1 Match% | Top-3 Match% | Mean Engine Prob% | Drop-Move Top-1% | Missed Drop Tactic% | Premature Reflex Drop% |",
+                    "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                ]
+                for blbl, ab in mp["alignment_by_elo_band"].items():
+                    md.append(
+                        f"| **`{blbl}`** | {ab['moves']} | **{ab['top1_pct']}%** | {ab['top3_pct']}% "
+                        f"| {ab['mean_move_prob_pct']}% | {ab['drop_top1_pct']}% "
+                        f"| {ab['missed_drop_tactic_pct']}% | {ab['premature_reflex_drop_pct']}% |"
+                    )
 
             div = mp["master_divergence"]
             md += [
@@ -1080,12 +1420,13 @@ def main(argv=None) -> int:
         bpgn_files.extend(expanded if expanded else [pat])
 
     online = None
-    sampled_pos, sampled_mvs = [], []
+    sampled_pos, sampled_mvs, sampled_bmvs = [], [], []
     if bpgn_files:
         online = parse_online_bpgn_corpus(bpgn_files, max_accepted=args.max_bpgn_games,
                                           sample_positions_n=args.sample_positions)
         sampled_pos = online.pop("_sampled_positions", [])
         sampled_mvs = online.pop("_sampled_moves", [])
+        sampled_bmvs = online.pop("_sampled_band_moves", [])
 
     model_reports = []
     for spec in args.model:
@@ -1096,7 +1437,7 @@ def main(argv=None) -> int:
             print(f"warning: skipping missing model {mpath}", file=sys.stderr)
             continue
         m = OnnxTheoryModel(lbl, mpath, threads=args.threads)
-        model_reports.append(probe_neural_theory(m, sampled_pos, sampled_mvs))
+        model_reports.append(probe_neural_theory(m, sampled_pos, sampled_mvs, band_moves=sampled_bmvs))
 
     arena_reports = []
     for spec in args.arena:
