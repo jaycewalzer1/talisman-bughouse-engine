@@ -200,6 +200,8 @@ while :; do
            bash cluster/launch_v9_run.sh >> "\$LOG" 2>&1; then
         date +%FT%T > "\$CDIR/p2_launched.done"
         say "Phase 2 ($P2_RUN) launched cleanly!"
+        BENCH_TAG="$TAG" P1_RUN="$P1_RUN" P2_RUN="$P2_RUN" \
+          bash cluster/sync_paper_and_push.sh "Stage 1->2 handoff: $P1_RUN snapshot + $P2_RUN launched" >> "\$LOG" 2>&1 || true
       else
         say "ERROR: Phase 2 launch failed; check \$LOG"
       fi
@@ -219,6 +221,8 @@ while :; do
       env V9=1 SELFPLAY_ENGINE_ARGS="\$SP_ARGS" GATE2_WARM_MODEL=1 ANCHOR_WARM_MODEL=1 GATE2_REUSE_ROOT="$PWD/runs/full/$P1_RUN" \
         RESUME=1 REPLACE_PENDING=1 RUN="$P2_RUN" WORKERS="$SOLO_WORKERS" PER_JOB=1 bash cluster/launch_full_run.sh >> "\$LOG" 2>&1 \
         && date +%FT%T > "\$CDIR/p2_boosted.done" || true
+      BENCH_TAG="$TAG" P1_RUN="$P1_RUN" P2_RUN="$P2_RUN" \
+        bash cluster/sync_paper_and_push.sh "Stage 1 complete: $P1_RUN finished, $P2_RUN boosted to $SOLO_WORKERS workers" >> "\$LOG" 2>&1 || true
     fi
 
     if [ -z "\$p2_act" ] && [ -n "\$(pending_chain "$P1_RUN")" ] && [ ! -e "runs/full/$P1_RUN/STOP_WORKERS" ] && [ ! -f "\$CDIR/p1_boosted.done" ]; then
@@ -226,6 +230,8 @@ while :; do
       env V9=1 SELFPLAY_ENGINE_ARGS="\$SP_ARGS" GATE2_WARM_MODEL=1 ANCHOR_WARM_MODEL=1 \
         RESUME=1 REPLACE_PENDING=1 RUN="$P1_RUN" WORKERS="$SOLO_WORKERS" PER_JOB=1 bash cluster/launch_full_run.sh >> "\$LOG" 2>&1 \
         && date +%FT%T > "\$CDIR/p1_boosted.done" || true
+      BENCH_TAG="$TAG" P1_RUN="$P1_RUN" P2_RUN="$P2_RUN" \
+        bash cluster/sync_paper_and_push.sh "Stage 2 complete: $P2_RUN finished, $P1_RUN boosted to $SOLO_WORKERS workers" >> "\$LOG" 2>&1 || true
     fi
 
     if [ -z "\$p1_act" ] && [ -z "\$p2_act" ]; then
@@ -236,6 +242,8 @@ while :; do
           P2_MODEL="runs/full/$P2_RUN/models/twin-s-clock-w2w.onnx" \
           bash cluster/bench_v9_suite.sh >> "\$LOG" 2>&1
         date +%FT%T > "\$CDIR/after_bench.done"
+        BENCH_TAG="$TAG" P1_RUN="$P1_RUN" P2_RUN="$P2_RUN" \
+          bash cluster/sync_paper_and_push.sh "Stages 1 & 2 complete: both training runs finished, Stage 3 After benchmark launched" >> "\$LOG" 2>&1 || true
         say "AFTER Benchmark + bv9_report queued! Coordinator complete."
         exit 0
       else

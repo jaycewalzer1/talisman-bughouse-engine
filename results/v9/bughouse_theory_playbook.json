@@ -1,0 +1,1126 @@
+{
+  "online_human_corpus": {
+    "files_read": 7,
+    "games_scanned": 16109,
+    "games_accepted_real_rules": 12000,
+    "reject_reasons": {
+      "result_unknown": 1694,
+      "clock_order": 959,
+      "non_standard_tc": 852,
+      "unrated": 387,
+      "repetition_before_end": 113,
+      "no_moves": 67,
+      "termination": 30,
+      "result_contradicts": 5,
+      "illegal": 2
+    },
+    "tiers": {
+      "1800-2099 Experts": {
+        "games": 3018,
+        "white_team_win_pct": 48.7,
+        "draw_pct": 0.1,
+        "median_plies": 103.0,
+        "median_duration_s": 125.1,
+        "drop_rate_pct": 34.8,
+        "first_blood_win_pct": 50.2,
+        "early_drop_win_pct": 52.9,
+        "endings_pct": {
+          "checkmate": 57.4,
+          "resign": 24.3,
+          "flag": 18.3,
+          "repetition": 0.1,
+          "both_flag": 0.0
+        },
+        "died_holding_5plus_pct": 77.9,
+        "mean_mated_pocket_pts": 11.94,
+        "holding_by_piece": {
+          "P": {
+            "landed": 41796,
+            "never_dropped_pct": 34.4,
+            "median_hold_s": 11.77,
+            "median_hold_moves": 4.0
+          },
+          "N": {
+            "landed": 29518,
+            "never_dropped_pct": 29.4,
+            "median_hold_s": 12.97,
+            "median_hold_moves": 4.0
+          },
+          "B": {
+            "landed": 25334,
+            "never_dropped_pct": 24.8,
+            "median_hold_s": 9.27,
+            "median_hold_moves": 3.0
+          },
+          "R": {
+            "landed": 7787,
+            "never_dropped_pct": 43.0,
+            "median_hold_s": 12.24,
+            "median_hold_moves": 3.0
+          },
+          "Q": {
+            "landed": 8896,
+            "never_dropped_pct": 44.4,
+            "median_hold_s": 18.0,
+            "median_hold_moves": 4.0
+          }
+        }
+      },
+      "2100+ Masters": {
+        "games": 959,
+        "white_team_win_pct": 50.2,
+        "draw_pct": 0.1,
+        "median_plies": 92.0,
+        "median_duration_s": 88.7,
+        "drop_rate_pct": 33.1,
+        "first_blood_win_pct": 50.1,
+        "early_drop_win_pct": 46.7,
+        "endings_pct": {
+          "checkmate": 61.4,
+          "resign": 24.9,
+          "flag": 13.6,
+          "both_flag": 0.1
+        },
+        "died_holding_5plus_pct": 74.7,
+        "mean_mated_pocket_pts": 11.92,
+        "holding_by_piece": {
+          "P": {
+            "landed": 12768,
+            "never_dropped_pct": 37.4,
+            "median_hold_s": 6.95,
+            "median_hold_moves": 4.0
+          },
+          "N": {
+            "landed": 8015,
+            "never_dropped_pct": 32.7,
+            "median_hold_s": 7.09,
+            "median_hold_moves": 4.0
+          },
+          "B": {
+            "landed": 6674,
+            "never_dropped_pct": 28.2,
+            "median_hold_s": 5.72,
+            "median_hold_moves": 3.0
+          },
+          "R": {
+            "landed": 2155,
+            "never_dropped_pct": 47.5,
+            "median_hold_s": 7.39,
+            "median_hold_moves": 3.0
+          },
+          "Q": {
+            "landed": 2662,
+            "never_dropped_pct": 44.4,
+            "median_hold_s": 9.98,
+            "median_hold_moves": 4.0
+          }
+        }
+      },
+      "<1800 Club": {
+        "games": 8000,
+        "white_team_win_pct": 49.6,
+        "draw_pct": 0.07,
+        "median_plies": 105.0,
+        "median_duration_s": 133.1,
+        "drop_rate_pct": 34.8,
+        "first_blood_win_pct": 50.5,
+        "early_drop_win_pct": 65.6,
+        "endings_pct": {
+          "checkmate": 61.7,
+          "flag": 21.9,
+          "resign": 16.3,
+          "both_flag": 0.1,
+          "repetition": 0.0
+        },
+        "died_holding_5plus_pct": 77.5,
+        "mean_mated_pocket_pts": 12.0,
+        "holding_by_piece": {
+          "P": {
+            "landed": 112309,
+            "never_dropped_pct": 32.6,
+            "median_hold_s": 12.29,
+            "median_hold_moves": 4.0
+          },
+          "N": {
+            "landed": 77627,
+            "never_dropped_pct": 29.5,
+            "median_hold_s": 13.61,
+            "median_hold_moves": 4.0
+          },
+          "B": {
+            "landed": 71754,
+            "never_dropped_pct": 23.7,
+            "median_hold_s": 9.82,
+            "median_hold_moves": 3.0
+          },
+          "R": {
+            "landed": 20436,
+            "never_dropped_pct": 43.7,
+            "median_hold_s": 13.29,
+            "median_hold_moves": 3.0
+          },
+          "Q": {
+            "landed": 21943,
+            "never_dropped_pct": 48.4,
+            "median_hold_s": 19.42,
+            "median_hold_moves": 4.0
+          }
+        }
+      },
+      "Unrated/Unknown": {
+        "games": 23,
+        "white_team_win_pct": 43.5,
+        "draw_pct": 0.0,
+        "median_plies": 103.0,
+        "median_duration_s": 173.5,
+        "drop_rate_pct": 32.5,
+        "first_blood_win_pct": 43.5,
+        "early_drop_win_pct": null,
+        "endings_pct": {
+          "checkmate": 47.8,
+          "flag": 34.8,
+          "resign": 17.4
+        },
+        "died_holding_5plus_pct": 54.5,
+        "mean_mated_pocket_pts": 11.91,
+        "holding_by_piece": {
+          "P": {
+            "landed": 279,
+            "never_dropped_pct": 40.1,
+            "median_hold_s": 11.8,
+            "median_hold_moves": 4.0
+          },
+          "N": {
+            "landed": 203,
+            "never_dropped_pct": 34.0,
+            "median_hold_s": 16.0,
+            "median_hold_moves": 4.0
+          },
+          "B": {
+            "landed": 193,
+            "never_dropped_pct": 29.5,
+            "median_hold_s": 11.39,
+            "median_hold_moves": 3.0
+          },
+          "R": {
+            "landed": 44,
+            "never_dropped_pct": 59.1,
+            "median_hold_s": 8.2,
+            "median_hold_moves": 3.0
+          },
+          "Q": {
+            "landed": 49,
+            "never_dropped_pct": 53.1,
+            "median_hold_s": 15.0,
+            "median_hold_moves": 3.0
+          }
+        }
+      }
+    },
+    "elo_bands": {
+      "<1500": {
+        "games": 264,
+        "median_plies": 100.5,
+        "median_duration_s": 156.4,
+        "mean_think_s": 2.9,
+        "stall_8s_pct": 5.46,
+        "drop_rate_pct": 36.0,
+        "median_hold_s": 11.59,
+        "never_dropped_pct": 31.4,
+        "died_holding_5plus_pct": 70.7,
+        "drop_mate_pct": 49.6,
+        "checkmate_pct": 71.2,
+        "resign_pct": 9.5,
+        "flag_pct": 19.3,
+        "solid_opening_pct": 43.0
+      },
+      "1500-1699": {
+        "games": 1816,
+        "median_plies": 109.0,
+        "median_duration_s": 148.1,
+        "mean_think_s": 2.6,
+        "stall_8s_pct": 5.09,
+        "drop_rate_pct": 35.1,
+        "median_hold_s": 13.88,
+        "never_dropped_pct": 30.7,
+        "died_holding_5plus_pct": 77.9,
+        "drop_mate_pct": 46.3,
+        "checkmate_pct": 65.9,
+        "resign_pct": 8.5,
+        "flag_pct": 25.6,
+        "solid_opening_pct": 47.2
+      },
+      "1700-1899": {
+        "games": 3330,
+        "median_plies": 105.0,
+        "median_duration_s": 128.1,
+        "mean_think_s": 2.42,
+        "stall_8s_pct": 4.41,
+        "drop_rate_pct": 34.8,
+        "median_hold_s": 12.17,
+        "never_dropped_pct": 31.6,
+        "died_holding_5plus_pct": 78.3,
+        "drop_mate_pct": 42.8,
+        "checkmate_pct": 61.9,
+        "resign_pct": 16.4,
+        "flag_pct": 21.7,
+        "solid_opening_pct": 54.4
+      },
+      "1900-2099": {
+        "games": 4594,
+        "median_plies": 105.0,
+        "median_duration_s": 129.9,
+        "mean_think_s": 2.42,
+        "stall_8s_pct": 4.47,
+        "drop_rate_pct": 34.7,
+        "median_hold_s": 11.42,
+        "never_dropped_pct": 32.0,
+        "died_holding_5plus_pct": 77.7,
+        "drop_mate_pct": 39.3,
+        "checkmate_pct": 57.3,
+        "resign_pct": 22.8,
+        "flag_pct": 19.7,
+        "solid_opening_pct": 53.8
+      },
+      "2100-2299": {
+        "games": 915,
+        "median_plies": 100.0,
+        "median_duration_s": 103.7,
+        "mean_think_s": 2.17,
+        "stall_8s_pct": 3.94,
+        "drop_rate_pct": 34.0,
+        "median_hold_s": 10.85,
+        "never_dropped_pct": 33.4,
+        "died_holding_5plus_pct": 76.5,
+        "drop_mate_pct": 37.9,
+        "checkmate_pct": 56.7,
+        "resign_pct": 25.5,
+        "flag_pct": 17.8,
+        "solid_opening_pct": 48.4
+      },
+      "2300+": {
+        "games": 1058,
+        "median_plies": 92.0,
+        "median_duration_s": 87.8,
+        "mean_think_s": 2.22,
+        "stall_8s_pct": 3.3,
+        "drop_rate_pct": 33.1,
+        "median_hold_s": 7.0,
+        "never_dropped_pct": 35.9,
+        "died_holding_5plus_pct": 75.0,
+        "drop_mate_pct": 40.8,
+        "checkmate_pct": 62.1,
+        "resign_pct": 25.7,
+        "flag_pct": 12.1,
+        "solid_opening_pct": 41.6
+      }
+    },
+    "rating_trend_lines": {
+      "mean_think_s": {
+        "metric": "Mean think time per move (seconds)",
+        "n": 11969,
+        "slope_per_100_elo": -0.0433,
+        "pearson_r": -0.0937,
+        "t_stat": -10.3,
+        "mean_y": 2.4264
+      },
+      "stall_8s_pct": {
+        "metric": "Intentional sit / deep-think turns >= 8s (%)",
+        "n": 11969,
+        "slope_per_100_elo": -0.192,
+        "pearson_r": -0.1709,
+        "t_stat": -18.97,
+        "mean_y": 4.3563
+      },
+      "drop_rate_pct": {
+        "metric": "Drop rate when holding non-empty pocket (%)",
+        "n": 11947,
+        "slope_per_100_elo": -0.2435,
+        "pearson_r": -0.1111,
+        "t_stat": -12.22,
+        "mean_y": 34.0945
+      },
+      "plies": {
+        "metric": "Game length (total plies across both boards)",
+        "n": 11969,
+        "slope_per_100_elo": -1.0226,
+        "pearson_r": -0.077,
+        "t_stat": -8.44,
+        "mean_y": 105.4785
+      },
+      "dur_s": {
+        "metric": "Wall-clock game duration (seconds)",
+        "n": 11969,
+        "slope_per_100_elo": -3.7515,
+        "pearson_r": -0.1602,
+        "t_stat": -17.75,
+        "mean_y": 131.1235
+      },
+      "flag_pct": {
+        "metric": "Games decided by clock flag (%)",
+        "n": 11969,
+        "slope_per_100_elo": -1.2033,
+        "pearson_r": -0.0741,
+        "t_stat": -8.12,
+        "mean_y": 20.3275
+      },
+      "resign_pct": {
+        "metric": "Games decided by resignation (%)",
+        "n": 11969,
+        "slope_per_100_elo": 2.0989,
+        "pearson_r": 0.1326,
+        "t_stat": 14.63,
+        "mean_y": 18.974
+      },
+      "drop_mate_pct": {
+        "metric": "Games ending in a drop-checkmate @# (%)",
+        "n": 11969,
+        "slope_per_100_elo": -0.8926,
+        "pearson_r": -0.0449,
+        "t_stat": -4.91,
+        "mean_y": 41.6326
+      },
+      "solid_op_pct": {
+        "metric": "Solid/Feeder opening selection (%)",
+        "n": 11969,
+        "slope_per_100_elo": -0.3542,
+        "pearson_r": -0.0244,
+        "t_stat": -2.67,
+        "mean_y": 51.2616
+      }
+    },
+    "team_rating_asymmetry": {
+      "games": 11967,
+      "win_pct_per_100_mean_elo": 9.75,
+      "win_pct_per_100_partner_gap": -0.11,
+      "partner_gap_se": 0.12,
+      "partner_gap_t_stat": -0.92,
+      "equal_mean_uneven_team_games": 1077,
+      "uneven_team_win_pct_at_equal_mean": 48.0
+    },
+    "openings_1800plus": [
+      {
+        "opening": "1.a3 (Unorthodox)",
+        "games": 15,
+        "white_score": 0.7333
+      },
+      {
+        "opening": "1.g3 (Flexible/Feeder)",
+        "games": 39,
+        "white_score": 0.641
+      },
+      {
+        "opening": "1.b3 (Flexible/Feeder)",
+        "games": 29,
+        "white_score": 0.5862
+      },
+      {
+        "opening": "1.e3 (Flexible/Feeder)",
+        "games": 84,
+        "white_score": 0.5238
+      },
+      {
+        "opening": "1.d4 e6 (Solid Queen's Pawn)",
+        "games": 260,
+        "white_score": 0.5154
+      },
+      {
+        "opening": "1.e4 e5 (Open King's Pawn)",
+        "games": 313,
+        "white_score": 0.5144
+      },
+      {
+        "opening": "1.d4 d5 (Solid Queen's Pawn)",
+        "games": 246,
+        "white_score": 0.5122
+      },
+      {
+        "opening": "1.e4 e6 (French Fortress)",
+        "games": 578,
+        "white_score": 0.5052
+      },
+      {
+        "opening": "1.d4 Other",
+        "games": 265,
+        "white_score": 0.5
+      },
+      {
+        "opening": "1.e4 Nc6 (Sharp Counter)",
+        "games": 348,
+        "white_score": 0.4828
+      },
+      {
+        "opening": "1.Nc3 (Flexible/Feeder)",
+        "games": 191,
+        "white_score": 0.4817
+      },
+      {
+        "opening": "1.d4 Nf6 (Solid Queen's Pawn)",
+        "games": 256,
+        "white_score": 0.4805
+      },
+      {
+        "opening": "1.e4 Nf6 (Sharp Counter)",
+        "games": 380,
+        "white_score": 0.475
+      },
+      {
+        "opening": "1.Nf3 (Flexible/Feeder)",
+        "games": 311,
+        "white_score": 0.463
+      },
+      {
+        "opening": "1.e4 d5 (Sharp Counter)",
+        "games": 442,
+        "white_score": 0.4581
+      },
+      {
+        "opening": "1.e4 Other",
+        "games": 79,
+        "white_score": 0.443
+      },
+      {
+        "opening": "Ultra-Early Drop (<=ply 4)",
+        "games": 25,
+        "white_score": 0.44
+      },
+      {
+        "opening": "1.f3 (Unorthodox)",
+        "games": 18,
+        "white_score": 0.1944
+      }
+    ],
+    "team_posture_synergy_1800plus": [
+      {
+        "synergy": "A:Solid/Feeder + B:Sharp/Open",
+        "games": 851,
+        "team_score": 0.5323
+      },
+      {
+        "synergy": "A:Other + B:Sharp/Open",
+        "games": 182,
+        "team_score": 0.522
+      },
+      {
+        "synergy": "A:Solid/Feeder + B:Other",
+        "games": 134,
+        "team_score": 0.5075
+      },
+      {
+        "synergy": "A:Other + B:Other",
+        "games": 35,
+        "team_score": 0.4857
+      },
+      {
+        "synergy": "A:Sharp/Open + B:Sharp/Open",
+        "games": 765,
+        "team_score": 0.485
+      },
+      {
+        "synergy": "A:Solid/Feeder + B:Solid/Feeder",
+        "games": 1069,
+        "team_score": 0.4771
+      },
+      {
+        "synergy": "A:Sharp/Open + B:Solid/Feeder",
+        "games": 659,
+        "team_score": 0.4765
+      },
+      {
+        "synergy": "A:Sharp/Open + B:Other",
+        "games": 84,
+        "team_score": 0.4524
+      },
+      {
+        "synergy": "A:Other + B:Solid/Feeder",
+        "games": 198,
+        "team_score": 0.4394
+      }
+    ],
+    "top_coupled_tabiyas_1800plus": [
+      {
+        "coupled_line": "A: 1.e4 e6 (French Fortress)  ||  B: 1.e4 e6 (French Fortress)",
+        "games": 91,
+        "team_score": 0.4505
+      },
+      {
+        "coupled_line": "A: 1.e4 e6 (French Fortress)  ||  B: 1.e4 Nf6 (Sharp Counter)",
+        "games": 87,
+        "team_score": 0.4713
+      },
+      {
+        "coupled_line": "A: 1.e4 Nc6 (Sharp Counter)  ||  B: 1.e4 Nf6 (Sharp Counter)",
+        "games": 72,
+        "team_score": 0.5139
+      },
+      {
+        "coupled_line": "A: 1.e4 e6 (French Fortress)  ||  B: 1.Nf3 (Flexible/Feeder)",
+        "games": 69,
+        "team_score": 0.5362
+      },
+      {
+        "coupled_line": "A: 1.e4 d5 (Sharp Counter)  ||  B: 1.e4 Nf6 (Sharp Counter)",
+        "games": 64,
+        "team_score": 0.3125
+      },
+      {
+        "coupled_line": "A: 1.e4 d5 (Sharp Counter)  ||  B: 1.e4 e6 (French Fortress)",
+        "games": 64,
+        "team_score": 0.4688
+      },
+      {
+        "coupled_line": "A: 1.e4 Nf6 (Sharp Counter)  ||  B: 1.e4 e6 (French Fortress)",
+        "games": 62,
+        "team_score": 0.4355
+      },
+      {
+        "coupled_line": "A: 1.e4 Nf6 (Sharp Counter)  ||  B: 1.e4 d5 (Sharp Counter)",
+        "games": 62,
+        "team_score": 0.5323
+      },
+      {
+        "coupled_line": "A: 1.e4 e6 (French Fortress)  ||  B: 1.e4 d5 (Sharp Counter)",
+        "games": 60,
+        "team_score": 0.6
+      },
+      {
+        "coupled_line": "A: 1.d4 Other  ||  B: 1.e4 Nf6 (Sharp Counter)",
+        "games": 59,
+        "team_score": 0.5763
+      },
+      {
+        "coupled_line": "A: 1.d4 Nf6 (Solid Queen's Pawn)  ||  B: 1.e4 Nf6 (Sharp Counter)",
+        "games": 54,
+        "team_score": 0.4815
+      },
+      {
+        "coupled_line": "A: 1.e4 e6 (French Fortress)  ||  B: 1.e4 e5 (Open King's Pawn)",
+        "games": 52,
+        "team_score": 0.5
+      },
+      {
+        "coupled_line": "A: 1.e4 d5 (Sharp Counter)  ||  B: 1.e4 d5 (Sharp Counter)",
+        "games": 52,
+        "team_score": 0.5
+      },
+      {
+        "coupled_line": "A: 1.e4 e5 (Open King's Pawn)  ||  B: 1.e4 d5 (Sharp Counter)",
+        "games": 51,
+        "team_score": 0.6078
+      },
+      {
+        "coupled_line": "A: 1.e4 e5 (Open King's Pawn)  ||  B: 1.e4 e6 (French Fortress)",
+        "games": 50,
+        "team_score": 0.5
+      }
+    ]
+  },
+  "neural_models": [
+    {
+      "model_label": "before_v9_step0",
+      "model_path": "third_party/wave2-hivemind/engine/models/twin-s-v9-fp32.onnx",
+      "channels": 130,
+      "outputs": [
+        "value",
+        "pi_a",
+        "pi_b",
+        "wdl_out",
+        "moves_left",
+        "arrivals",
+        "wait",
+        "think_gain"
+      ],
+      "in_hand_vs_on_board_value_multiplier": 1.39,
+      "pocket_piece_values": {
+        "P": {
+          "folklore_pawns": 1.0,
+          "standard_chess": 1,
+          "mean_dv": 0.1344,
+          "on_board_dv": 0.0533,
+          "pocket_over_board_ratio": 2.52,
+          "implied_pawns_overall": 1.0,
+          "implied_pawns_closed_king": 1.0,
+          "implied_pawns_exposed_king": 1.0
+        },
+        "N": {
+          "folklore_pawns": 2.0,
+          "standard_chess": 3,
+          "mean_dv": 0.3043,
+          "on_board_dv": 0.3047,
+          "pocket_over_board_ratio": 1.0,
+          "implied_pawns_overall": 2.26,
+          "implied_pawns_closed_king": 1.74,
+          "implied_pawns_exposed_king": 2.27
+        },
+        "B": {
+          "folklore_pawns": 2.0,
+          "standard_chess": 3,
+          "mean_dv": 0.2668,
+          "on_board_dv": 0.3013,
+          "pocket_over_board_ratio": 0.89,
+          "implied_pawns_overall": 1.99,
+          "implied_pawns_closed_king": 1.46,
+          "implied_pawns_exposed_king": 1.99
+        },
+        "R": {
+          "folklore_pawns": 2.0,
+          "standard_chess": 5,
+          "mean_dv": 0.3496,
+          "on_board_dv": 0.2101,
+          "pocket_over_board_ratio": 1.66,
+          "implied_pawns_overall": 2.6,
+          "implied_pawns_closed_king": 2.07,
+          "implied_pawns_exposed_king": 2.61
+        },
+        "Q": {
+          "folklore_pawns": 4.0,
+          "standard_chess": 9,
+          "mean_dv": 0.5022,
+          "on_board_dv": 0.5735,
+          "pocket_over_board_ratio": 0.88,
+          "implied_pawns_overall": 3.74,
+          "implied_pawns_closed_king": 2.66,
+          "implied_pawns_exposed_king": 3.75
+        }
+      },
+      "clock_to_material_exchange": {
+        "120s_remaining": {
+          "dv_per_10s_lead": 0.2046,
+          "seconds_equal_to_1_pocket_pawn": 6.6
+        },
+        "60s_remaining": {
+          "dv_per_10s_lead": 0.2046,
+          "seconds_equal_to_1_pocket_pawn": 6.6
+        },
+        "20s_remaining": {
+          "dv_per_10s_lead": 0.2046,
+          "seconds_equal_to_1_pocket_pawn": 6.6
+        }
+      },
+      "sit_vs_clock_curves": [
+        {
+          "clock_s": 120,
+          "diagonal_s": -30,
+          "mean_value": -0.1895,
+          "mean_p_sit": 0.0539,
+          "sit_top1_pct": 2.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 120,
+          "diagonal_s": -15,
+          "mean_value": -0.1302,
+          "mean_p_sit": 0.0521,
+          "sit_top1_pct": 2.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 120,
+          "diagonal_s": -5,
+          "mean_value": -0.0523,
+          "mean_p_sit": 0.0547,
+          "sit_top1_pct": 3.3,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 120,
+          "diagonal_s": 0,
+          "mean_value": 0.0408,
+          "mean_p_sit": 0.0727,
+          "sit_top1_pct": 5.8,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 120,
+          "diagonal_s": 5,
+          "mean_value": 0.2582,
+          "mean_p_sit": 0.1285,
+          "sit_top1_pct": 13.3,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 120,
+          "diagonal_s": 15,
+          "mean_value": 0.4835,
+          "mean_p_sit": 0.1885,
+          "sit_top1_pct": 27.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 120,
+          "diagonal_s": 30,
+          "mean_value": 0.658,
+          "mean_p_sit": 0.2239,
+          "sit_top1_pct": 39.2,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 60,
+          "diagonal_s": -30,
+          "mean_value": -0.1895,
+          "mean_p_sit": 0.0539,
+          "sit_top1_pct": 2.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 60,
+          "diagonal_s": -15,
+          "mean_value": -0.1302,
+          "mean_p_sit": 0.0521,
+          "sit_top1_pct": 2.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 60,
+          "diagonal_s": -5,
+          "mean_value": -0.0523,
+          "mean_p_sit": 0.0547,
+          "sit_top1_pct": 3.3,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 60,
+          "diagonal_s": 0,
+          "mean_value": 0.0408,
+          "mean_p_sit": 0.0727,
+          "sit_top1_pct": 5.8,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 60,
+          "diagonal_s": 5,
+          "mean_value": 0.2582,
+          "mean_p_sit": 0.1285,
+          "sit_top1_pct": 13.3,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 60,
+          "diagonal_s": 15,
+          "mean_value": 0.4835,
+          "mean_p_sit": 0.1885,
+          "sit_top1_pct": 27.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 60,
+          "diagonal_s": 30,
+          "mean_value": 0.658,
+          "mean_p_sit": 0.2239,
+          "sit_top1_pct": 39.2,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 20,
+          "diagonal_s": -30,
+          "mean_value": -0.1895,
+          "mean_p_sit": 0.0539,
+          "sit_top1_pct": 2.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 20,
+          "diagonal_s": -15,
+          "mean_value": -0.1302,
+          "mean_p_sit": 0.0521,
+          "sit_top1_pct": 2.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 20,
+          "diagonal_s": -5,
+          "mean_value": -0.0523,
+          "mean_p_sit": 0.0547,
+          "sit_top1_pct": 3.3,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 20,
+          "diagonal_s": 0,
+          "mean_value": 0.0408,
+          "mean_p_sit": 0.0727,
+          "sit_top1_pct": 5.8,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 20,
+          "diagonal_s": 5,
+          "mean_value": 0.2582,
+          "mean_p_sit": 0.1285,
+          "sit_top1_pct": 13.3,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 20,
+          "diagonal_s": 15,
+          "mean_value": 0.4835,
+          "mean_p_sit": 0.1885,
+          "sit_top1_pct": 27.5,
+          "mean_wait_offset": 0.0
+        },
+        {
+          "clock_s": 20,
+          "diagonal_s": 30,
+          "mean_value": 0.658,
+          "mean_p_sit": 0.2239,
+          "sit_top1_pct": 39.2,
+          "mean_wait_offset": 0.0
+        }
+      ],
+      "alignment_by_elo_band": {
+        "<1500": {
+          "moves": 220,
+          "top1_pct": 40.0,
+          "top3_pct": 68.6,
+          "mean_move_prob_pct": 30.1,
+          "drop_top1_pct": 20.0,
+          "missed_drop_tactic_pct": 6.4,
+          "premature_reflex_drop_pct": 6.4
+        },
+        "1500-1699": {
+          "moves": 220,
+          "top1_pct": 45.5,
+          "top3_pct": 72.3,
+          "mean_move_prob_pct": 33.8,
+          "drop_top1_pct": 21.2,
+          "missed_drop_tactic_pct": 6.8,
+          "premature_reflex_drop_pct": 3.6
+        },
+        "1700-1899": {
+          "moves": 220,
+          "top1_pct": 45.9,
+          "top3_pct": 78.6,
+          "mean_move_prob_pct": 34.4,
+          "drop_top1_pct": 29.3,
+          "missed_drop_tactic_pct": 2.3,
+          "premature_reflex_drop_pct": 4.1
+        },
+        "1900-2099": {
+          "moves": 220,
+          "top1_pct": 44.1,
+          "top3_pct": 75.0,
+          "mean_move_prob_pct": 30.3,
+          "drop_top1_pct": 34.5,
+          "missed_drop_tactic_pct": 4.1,
+          "premature_reflex_drop_pct": 5.0
+        },
+        "2100-2299": {
+          "moves": 220,
+          "top1_pct": 49.5,
+          "top3_pct": 79.1,
+          "mean_move_prob_pct": 33.6,
+          "drop_top1_pct": 34.3,
+          "missed_drop_tactic_pct": 3.2,
+          "premature_reflex_drop_pct": 3.2
+        },
+        "2300+": {
+          "moves": 220,
+          "top1_pct": 53.6,
+          "top3_pct": 84.5,
+          "mean_move_prob_pct": 38.8,
+          "drop_top1_pct": 44.1,
+          "missed_drop_tactic_pct": 5.5,
+          "premature_reflex_drop_pct": 2.3
+        }
+      },
+      "alignment_elo_trend": {
+        "top1_vs_elo": {
+          "n": 1320,
+          "slope_per_100_elo": 1.1891,
+          "pearson_r": 0.0818,
+          "t_stat": 2.98,
+          "mean_y": 46.4394
+        },
+        "move_prob_vs_elo": {
+          "n": 1320,
+          "slope_per_100_elo": 0.578,
+          "pearson_r": 0.0634,
+          "t_stat": 2.3,
+          "mean_y": 33.4998
+        }
+      },
+      "master_divergence": {
+        "positions_evaluated": 600,
+        "top1_agreement_pct": 48.3,
+        "top3_agreement_pct": 79.3,
+        "board_move_top1_pct": 52.8,
+        "drop_move_top1_pct": 30.6,
+        "engine_prefers_sit_pct": 4.0,
+        "human_missed_drop_tactic_pct": 3.7,
+        "human_premature_reflex_drop_pct": 4.5,
+        "sharpest_master_divergences": [
+          {
+            "mean_elo": 2212,
+            "ply": 29,
+            "board": "A",
+            "fen_a": "r1bq1r1k/ppp1bppp/2n1pn2/8/3PN3/2PB1N1P/PP3PP1/R1BQ1RK1[Np] b - - 0 9",
+            "fen_b": "rnbqkb1r/ppp2ppp/2p2n2/1B1P3Q/3p4/8/PPPP1PPP/R1B1K1NR[P] w KQkq - 1 7",
+            "human_move": "P@f5",
+            "human_prior": 0.002,
+            "engine_move": "Nxe4",
+            "engine_prior": 0.913,
+            "p_sit": 0.003,
+            "value": -0.83,
+            "think_gain_prob": 0.333,
+            "expected_5s_arrivals": 0.0
+          },
+          {
+            "mean_elo": 2113,
+            "ply": 49,
+            "board": "B",
+            "fen_a": "r1bq1k1r/p5pp/2p1p3/2b1P1N1/3p4/4pP1N/PPP3PP/RNBQ1K1R[nnp] w - - 2 14",
+            "fen_b": "r1bqr1k1/p1p1bppp/P1p5/4P3/3PQ3/P7/1PP2PPP/R1B1K1NR[BBnnpp] b KQ - 0 12",
+            "human_move": "P@f5",
+            "human_prior": 0.019,
+            "engine_move": "Bxa6",
+            "engine_prior": 0.923,
+            "p_sit": 0.0,
+            "value": -0.344,
+            "think_gain_prob": 0.333,
+            "expected_5s_arrivals": 0.0
+          },
+          {
+            "mean_elo": 2212,
+            "ply": 35,
+            "board": "B",
+            "fen_a": "r3k1nr/pppbq1pp/2n2p2/1BNp4/3P4/2P5/P1PBQPPP/R3K1NR[Pbp] b KQkq - 2 10",
+            "fen_b": "r1bqk2r/ppp2ppp/2n1p3/3n3b/2BP4/2P2N2/P1PB1PPP/R2QK2R[NPp] w KQkq - 1 9",
+            "human_move": "Bxd5",
+            "human_prior": 0.058,
+            "engine_move": "@h6",
+            "engine_prior": 0.867,
+            "p_sit": 0.0,
+            "value": 0.611,
+            "think_gain_prob": 0.333,
+            "expected_5s_arrivals": 0.0
+          },
+          {
+            "mean_elo": 2113,
+            "ply": 19,
+            "board": "A",
+            "fen_a": "rnbqkb1r/ppp1pppp/8/3pP3/3P4/5P2/PPP2KPP/RNBQ1BNR[p] b kq - 0 5",
+            "fen_b": "r1bqk1nr/ppp1bppp/2n5/1B1p4/8/2N5/PPPPQPPP/R1B1K1NR[Pn] w KQkq - 4 6",
+            "human_move": "c5",
+            "human_prior": 0.007,
+            "engine_move": "Nc6",
+            "engine_prior": 0.789,
+            "p_sit": 0.118,
+            "value": 0.913,
+            "think_gain_prob": 0.333,
+            "expected_5s_arrivals": 0.0
+          },
+          {
+            "mean_elo": 2113,
+            "ply": 58,
+            "board": "A",
+            "fen_a": "r1b1k3/ppp2p1p/4pP2/3p1n2/8/2P4N/P1P1QPrP/R1B2R1K[QPbnnp] b q - 1 14",
+            "fen_b": "r2q1rk1/ppp1Pppp/4b3/2pN4/3bPP2/2N1B3/PPP1B1PP/R1B2RK1[NPqnp] b - - 5 16",
+            "human_move": "P@f3",
+            "human_prior": 0.001,
+            "engine_move": "Rxh2+",
+            "engine_prior": 0.751,
+            "p_sit": 0.073,
+            "value": -0.911,
+            "think_gain_prob": 0.333,
+            "expected_5s_arrivals": 0.0
+          },
+          {
+            "mean_elo": 2212,
+            "ply": 19,
+            "board": "B",
+            "fen_a": "r1bqk2r/pppp1ppp/2n1pn2/8/1b1PP3/2NB1N2/PPP2PPP/R1BQK2R[] b KQkq - 6 5",
+            "fen_b": "r1bqk2r/ppp1bppp/2n2n2/3pp3/3PP3/2N2N2/PPP1BPPP/R1BQK2R[] w KQkq - 0 6",
+            "human_move": "Nxe5",
+            "human_prior": 0.043,
+            "engine_move": "dxe5",
+            "engine_prior": 0.724,
+            "p_sit": 0.001,
+            "value": 0.71,
+            "think_gain_prob": 0.333,
+            "expected_5s_arrivals": 0.0
+          },
+          {
+            "mean_elo": 2212,
+            "ply": 55,
+            "board": "B",
+            "fen_a": "rnb1k1nr/ppp2ppp/3q4/3N4/8/4BN2/PPP1BPpP/RN1QK1R1[np] w Qkq - 2 15",
+            "fen_b": "r1bqk2r/ppp2ppp/2n5/3pp3/4b3/2P2N1P/P1P2P1P/R1BQRBK1[PPPPPb] b kq - 0 14",
+            "human_move": "B@g6",
+            "human_prior": 0.0,
+            "engine_move": "B@h5",
+            "engine_prior": 0.67,
+            "p_sit": 0.001,
+            "value": 0.478,
+            "think_gain_prob": 0.333,
+            "expected_5s_arrivals": 0.0
+          },
+          {
+            "mean_elo": 2212,
+            "ply": 36,
+            "board": "B",
+            "fen_a": "1r1qk2r/pPpb1ppp/2n2b2/1B1p4/3Pp3/2N5/PPP1QPPP/R3K1NR[p] w KQk - 0 11",
+            "fen_b": "rnb1k2r/p4ppp/2p2n2/2bqN3/4p3/4P3/PPPPBPPP/RNBQK2R[Bnpp] w KQkq - 2 9",
+            "human_move": "B@g3",
+            "human_prior": 0.088,
+            "engine_move": "d4",
+            "engine_prior": 0.747,
+            "p_sit": 0.128,
+            "value": 0.64,
+            "think_gain_prob": 0.333,
+            "expected_5s_arrivals": 0.0
+          }
+        ]
+      }
+    }
+  ],
+  "arena_matches": [
+    {
+      "label": "before_stock_equal_120s_live",
+      "dir": "runs/bench_v9_live/before/stock_equal_120s",
+      "games": 60,
+      "contender_score": 0.4417,
+      "us_drop_rate_pct": 32.5,
+      "them_drop_rate_pct": 31.2,
+      "us_mean_pocket_pts": 5.05,
+      "them_mean_pocket_pts": 5.31,
+      "us_median_hold_s": 7.05,
+      "them_median_hold_s": 7.28,
+      "us_never_dropped_pct": 29.4,
+      "us_drop_mates_given_pct": 16.7,
+      "us_flagged_pct": 0.0,
+      "them_flagged_pct": 0.0,
+      "us_died_holding_5plus_pct": 72.7,
+      "us_piece_hold_moves": {
+        "P": 5.0,
+        "N": 3.0,
+        "B": 3.0,
+        "R": 3.0,
+        "Q": 3.0
+      }
+    },
+    {
+      "label": "before_stock_real_120s_live",
+      "dir": "runs/bench_v9_live/before/stock_real_120s",
+      "games": 29,
+      "contender_score": 0.9828,
+      "us_drop_rate_pct": 35.4,
+      "them_drop_rate_pct": 24.1,
+      "us_mean_pocket_pts": 3.79,
+      "them_mean_pocket_pts": 4.97,
+      "us_median_hold_s": 5.43,
+      "them_median_hold_s": 8.42,
+      "us_never_dropped_pct": 30.4,
+      "us_drop_mates_given_pct": 55.2,
+      "us_flagged_pct": 0.0,
+      "them_flagged_pct": 0.0,
+      "us_died_holding_5plus_pct": null,
+      "us_piece_hold_moves": {
+        "P": 4.0,
+        "N": 2.0,
+        "B": 2.0,
+        "R": 3.0,
+        "Q": 2.0
+      }
+    }
+  ]
+}

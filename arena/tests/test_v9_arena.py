@@ -195,3 +195,56 @@ def test_bughouse_theory_lab_bpgn_replay_and_playbook(tmp_path):
     assert data["online_human_corpus"]["games_accepted_real_rules"] == 1
     assert "2100+ Masters" in data["online_human_corpus"]["tiers"]
     assert "Talisman Bughouse Theory Playbook" in out_md.read_text()
+
+
+def test_generate_paper_readme_deterministic_and_complete(tmp_path):
+    bench = tmp_path / "bench"
+    (bench / "before" / "stock_equal_120s" / "part1").mkdir(parents=True)
+    (bench / "after_p2" / "stock_equal_120s" / "part1").mkdir(parents=True)
+    for idx, res_team in enumerate(["A", "B", "A", "A"]):
+        row = json.dumps({"pair_index": idx // 2, "contender_team": "A", "result": res_team})
+        with open(bench / "before" / "stock_equal_120s" / "part1" / "results.jsonl", "a") as f:
+            f.write(row + "\n")
+        row_after = json.dumps({"pair_index": idx // 2, "contender_team": "A", "result": "A"})
+        with open(bench / "after_p2" / "stock_equal_120s" / "part1" / "results.jsonl", "a") as f:
+            f.write(row_after + "\n")
+
+    p1 = tmp_path / "p1"
+    st = p1 / "runs" / "rl-it1" / "stages"
+    st.mkdir(parents=True)
+    (st / "iteration.done").write_text("{}\n")
+    (st / "seg0.done").write_text(json.dumps({"games": 50000}) + "\n")
+    (st / "gate2.done").write_text(json.dumps({
+        "incumbent": {"equal": {"score": 0.48}, "free": {"score": 0.95}},
+        "candidate": {"equal": {"score": 0.56}, "free": {"score": 0.97}},
+        "promoted": True,
+    }) + "\n")
+
+    rdir = tmp_path / "results"
+    out_md = tmp_path / "README.md"
+    py = REPO_ROOT / ".venv" / "bin" / "python"
+    cmd = [
+        str(py), "tools/generate_paper_readme.py",
+        "--bench-root", str(bench),
+        "--p1-root", str(p1),
+        "--p2-root", str(tmp_path / "p2_missing"),
+        "--results-dir", str(rdir),
+        "--out", str(out_md),
+    ]
+    subprocess.run(cmd, cwd=REPO_ROOT, check=True)
+    first_render = out_md.read_text()
+    assert "Think, Sit, or Strike" in first_render
+    assert "Phase 2 vs. Before (Stock Equal 120s)" in first_render
+    assert "`it1`" in first_render
+
+    # Second run with unchanged inputs must be byte-for-byte identical (no timestamp churn)
+    subprocess.run(cmd, cwd=REPO_ROOT, check=True)
+    assert out_md.read_text() == first_render
+
+    dry = subprocess.run(
+        ["bash", "cluster/sync_paper_and_push.sh", "unit test"],
+        cwd=REPO_ROOT, env={**os.environ, "DRY_RUN": "1"},
+        capture_output=True, text=True, check=True,
+    )
+    assert "DRY_RUN sync_paper_and_push" in dry.stdout
+

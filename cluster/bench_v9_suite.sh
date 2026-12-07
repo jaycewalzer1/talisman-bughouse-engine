@@ -281,7 +281,10 @@ print(text)
 EOF
   if [ "${RUN_THEORY:-1}" = 1 ] && [ -f tools/bughouse_theory_lab.py ]; then
     echo "=== Running Bughouse Theory Lab across Online BPGN + Before + After ==="
-    STAGE=theory BENCH_TAG="$BENCH_TAG" bash cluster/bench_v9_suite.sh || echo "warning: theory stage returned non-zero" >&2
+    SYNC_LABEL="Stage 3 FINAL (120s Before-vs-After + Bughouse Theory)" \
+      STAGE=theory BENCH_TAG="$BENCH_TAG" bash cluster/bench_v9_suite.sh || echo "warning: theory stage returned non-zero" >&2
+  elif [ -f cluster/sync_paper_and_push.sh ]; then
+    BENCH_TAG="$BENCH_TAG" bash cluster/sync_paper_and_push.sh "Stage 3 FINAL: 120s Before-vs-After benchmark report" || true
   fi
   exit 0
 fi
@@ -291,7 +294,7 @@ if [ "$STAGE" = theory ]; then
   [ -x "$W2PY" ] || W2PY="$PY"
   targs=(--threads 4 --out "$OUT_ROOT/bughouse_theory_playbook.md" --json "$OUT_ROOT/bughouse_theory_playbook.json")
   if compgen -G "data/fics_bpgn/export*.bpgn.bz2" > /dev/null; then
-    targs+=(--bpgn data/fics_bpgn/export*.bpgn.bz2 --max-bpgn-games "${MAX_BPGN_GAMES:-4000}" --sample-positions "${THEORY_POSITIONS:-240}")
+    targs+=(--bpgn data/fics_bpgn/export*.bpgn.bz2 --max-bpgn-games "${MAX_BPGN_GAMES:-12000}" --sample-positions "${THEORY_POSITIONS:-240}")
   fi
   for mspec in \
     "before_v9=$W2/engine/models/twin-s-v9.onnx" \
@@ -310,5 +313,8 @@ if [ "$STAGE" = theory ]; then
   done
   "$W2PY" tools/bughouse_theory_lab.py "${targs[@]}"
   echo "Theory playbook written to $OUT_ROOT/bughouse_theory_playbook.md"
+  if [ -f cluster/sync_paper_and_push.sh ]; then
+    BENCH_TAG="$BENCH_TAG" bash cluster/sync_paper_and_push.sh "${SYNC_LABEL:-Stage 0 Before benchmark + Bughouse Theory results}" || true
+  fi
   exit 0
 fi

@@ -1,0 +1,35 @@
+{
+  "rows": {
+    "before/stock_equal_120s": {
+      "games": 60,
+      "target_games": 400,
+      "pairs": 28,
+      "errors": 0,
+      "wins": 26,
+      "draws": 1,
+      "losses": 33,
+      "score": 0.4417,
+      "ci95": [
+        0.3318,
+        0.579
+      ],
+      "elo": -40.7
+    },
+    "before/stock_real_120s": {
+      "games": 29,
+      "target_games": 400,
+      "pairs": 14,
+      "errors": 0,
+      "wins": 28,
+      "draws": 1,
+      "losses": 0,
+      "score": 0.9828,
+      "ci95": [
+        0.9471,
+        1.0
+      ],
+      "elo": 702.3
+    }
+  },
+  "comparisons": {}
+}
