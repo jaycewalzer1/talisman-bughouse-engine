@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-STAGE="${STAGE:?set STAGE=before|after|report}"
+STAGE="${STAGE:?set STAGE=before|after|report|theory}"
 BENCH_TAG="${BENCH_TAG:-v9}"
 OUT_ROOT="runs/bench_${BENCH_TAG}"
 BASE_MS="${BASE_MS:-120000}"
@@ -162,7 +162,7 @@ if [ "$STAGE" = after ]; then
   if [ "$DRY_RUN" != 1 ] && [ "${#SUBMITTED_IDS[@]}" -gt 0 ]; then
     printf '%s\n' "${SUBMITTED_IDS[@]}" > "$OUT_ROOT/after_jobs.txt"
     after_dep="afterany:$(IFS=:; echo "${SUBMITTED_IDS[*]}")"
-    rep_id=$(sbatch --parsable -A paceship-bughouse -q inferno -N1 -n2 --mem=8G -t 00:30:00 \
+    rep_id=$(sbatch --parsable -A paceship-bughouse -q inferno -N1 -n4 --mem=16G -t 01:30:00 \
                --dependency="$after_dep" -J "bv9_report" -o "$OUT_ROOT/report_%j.log" \
                --wrap "cd $PWD && STAGE=report BENCH_TAG=$BENCH_TAG bash cluster/bench_v9_suite.sh")
     echo "queued final before-vs-after report job: $rep_id (after all AFTER parts finish)"
@@ -279,5 +279,36 @@ with open(os.path.join(root, "before_vs_after_report.md"), "w") as f:
     f.write(text)
 print(text)
 EOF
+  if [ "${RUN_THEORY:-1}" = 1 ] && [ -f tools/bughouse_theory_lab.py ]; then
+    echo "=== Running Bughouse Theory Lab across Online BPGN + Before + After ==="
+    STAGE=theory BENCH_TAG="$BENCH_TAG" bash cluster/bench_v9_suite.sh || echo "warning: theory stage returned non-zero" >&2
+  fi
+  exit 0
+fi
+
+if [ "$STAGE" = theory ]; then
+  W2PY="$PWD/$W2/.venv/bin/python"
+  [ -x "$W2PY" ] || W2PY="$PY"
+  targs=(--threads 4 --out "$OUT_ROOT/bughouse_theory_playbook.md" --json "$OUT_ROOT/bughouse_theory_playbook.json")
+  if compgen -G "data/fics_bpgn/export*.bpgn.bz2" > /dev/null; then
+    targs+=(--bpgn data/fics_bpgn/export*.bpgn.bz2 --max-bpgn-games "${MAX_BPGN_GAMES:-4000}" --sample-positions "${THEORY_POSITIONS:-240}")
+  fi
+  for mspec in \
+    "before_v9=$W2/engine/models/twin-s-v9.onnx" \
+    "after_phase1=${P1_MODEL:-runs/full/v9_p1/models/twin-s-clock-w2w.onnx}" \
+    "after_phase2=${P2_MODEL:-runs/full/v9_p2/models/twin-s-clock-w2w.onnx}"; do
+    mp="${mspec#*=}"
+    [ -f "$mp" ] && targs+=(--model "$mspec")
+  done
+  for sub in before/stock_equal_120s before/stock_real_120s before/durative_equal_120s \
+             before/fairy_nnue_equal_120s before/fairy_nnue_real_120s before/fairy_classic_equal_120s \
+             after_p1/stock_equal_120s after_p1/stock_real_120s after_p1/fairy_nnue_real_120s \
+             after_p2/stock_equal_120s after_p2/stock_real_120s \
+             after_p2/fairy_nnue_equal_120s after_p2/fairy_nnue_real_120s after_p2/fairy_classic_equal_120s \
+             after_h2h/p2_vs_p1_equal_120s; do
+    [ -d "$OUT_ROOT/$sub" ] && targs+=(--arena "${sub/\//_}=$OUT_ROOT/$sub")
+  done
+  "$W2PY" tools/bughouse_theory_lab.py "${targs[@]}"
+  echo "Theory playbook written to $OUT_ROOT/bughouse_theory_playbook.md"
   exit 0
 fi

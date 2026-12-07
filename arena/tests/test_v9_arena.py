@@ -166,3 +166,32 @@ def test_gate2_match_free_smart_pruning_and_v9_scripts_dry_run(tmp_path):
         assert "Campaign shipped!" in res_ship.stdout
     finally:
         subprocess.run(["rm", "-rf", str(scratch)], check=False)
+
+
+def test_bughouse_theory_lab_bpgn_replay_and_playbook(tmp_path):
+    sample_bpgn = tmp_path / "mini.bpgn"
+    sample_bpgn.write_text(
+        '[Event "FICS rated bughouse game"]\n'
+        '[WhiteA "gm1"][WhiteAElo "2250"]\n'
+        '[BlackA "gm2"][BlackAElo "2210"]\n'
+        '[WhiteB "gm3"][WhiteBElo "2190"]\n'
+        '[BlackB "gm4"][BlackBElo "2230"]\n'
+        '[TimeControl "120+0"]\n'
+        '[Result "1-0"]\n'
+        '1A. e4{119.5} 1a. e5{119.2} 1B. d4{119.4} 1b. Nf6{119.1} '
+        '2A. Bc4{118.8} 2a. Nc6{118.5} 2B. c4{118.6} 2b. e6{118.2} '
+        '3A. Qh5{117.9} 3a. Nf6{117.0} 4A. Qxf7#{117.5} {gm2 checkmated} 1-0\n'
+    )
+    out_md = tmp_path / "playbook.md"
+    out_json = tmp_path / "playbook.json"
+    w2_py = REPO_ROOT / "third_party" / "wave2-hivemind" / ".venv" / "bin" / "python"
+    res = subprocess.run(
+        [str(w2_py), "tools/bughouse_theory_lab.py",
+         "--bpgn", str(sample_bpgn), "--out", str(out_md), "--json", str(out_json)],
+        cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+    )
+    assert res.returncode == 0
+    data = json.loads(out_json.read_text())
+    assert data["online_human_corpus"]["games_accepted_real_rules"] == 1
+    assert "2100+ Masters" in data["online_human_corpus"]["tiers"]
+    assert "Talisman Bughouse Theory Playbook" in out_md.read_text()
