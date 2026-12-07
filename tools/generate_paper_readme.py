@@ -27,7 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _elo(score: float | None, n: int) -> float | None:
-    if not n or score is None:
+    if not n or n < 2 or score is None:
         return None
     s = min(max(score, 0.5 / n), 1.0 - 0.5 / n)
     return round(-400.0 * math.log10(1.0 / s - 1.0), 1)

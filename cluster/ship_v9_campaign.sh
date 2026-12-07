@@ -273,7 +273,10 @@ EOF
   COORD_ID=$(sbatch --parsable -A paceship-bughouse -q inferno -N1 -n1 --mem=4G -t 24:00:00 \
                -J "v9_coord" -o "$CDIR/coord_%j.log" "$CDIR/v9_coord.sh")
   echo "Submitted 24h self-resubmitting Overlapped Handoff + After-Benchmark coordinator: $COORD_ID (v9_coord)"
-  printf 'lb\t%s\nfb\t%s\ncoord\t%s\n' "${LB_ID:-reused}" "${FB_ID:-reused}" "$COORD_ID" > "$CDIR/campaign_jobs.tsv"
+  SYNC_ID=$(REPO_DIR="$PWD" BENCH_TAG="$TAG" P1_RUN="$P1_RUN" P2_RUN="$P2_RUN" \
+              sb --parsable -o "$CDIR/git_sync_%j.log" cluster/git_sync_daemon.sbatch)
+  echo "Submitted 24h self-resubmitting GitHub Paper Auto-Sync daemon: $SYNC_ID (v9_git_sync)"
+  printf 'lb\t%s\nfb\t%s\ncoord\t%s\ngit_sync\t%s\n' "${LB_ID:-reused}" "${FB_ID:-reused}" "$COORD_ID" "$SYNC_ID" > "$CDIR/campaign_jobs.tsv"
 fi
 
 echo "================================================================================"
