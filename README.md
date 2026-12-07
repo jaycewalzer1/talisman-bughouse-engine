@@ -2,7 +2,7 @@
 
 **Jayce Walzer** · Georgia Institute of Technology (PACE Phoenix Cluster) · Repository: [`talisman-bughouse-engine`](https://github.com/jaycewalzer1/talisman-bughouse-engine)
 
-> **Automated Paper Status (`2026-12-07 13:16 UTC`):** **STAGE 0 / 1 ACTIVE — 120s Before Baseline (1,063 / 1,600 games) + Phase 1 Launching**  
+> **Automated Paper Status (`2026-12-07 13:25 UTC`):** **STAGE 0 / 1 ACTIVE — 120s Before Baseline (1,063 / 1,600 games) + Phase 1 Launching**  
 > **Self-Play Corpus Generated:** `0` games (`101.8` training GPU-h logged) · **120s Match Games Scored:** `1,063` / `3,800` · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
 > *This `README.md` is compiled automatically from tracked experimental artifacts in [`results/v9/`](results/v9/) via [`tools/generate_paper_readme.py`](tools/generate_paper_readme.py) after each campaign stage.*
 
@@ -134,68 +134,93 @@ All benchmark arms use **120-second real bughouse clocks (`BASE_MS=120000`)**, s
 
 ## 6. First-Principles Bughouse Theory (`12,000` Human Games + Neural Counterfactuals)
 
-Using [`tools/bughouse_theory_lab.py`](tools/bughouse_theory_lab.py), we replayed **`12,000` strict real-rules rated human games** (filtered from `16,109` FICS BPGN games, `2017–2025`) alongside causal counterfactual probes of our `130`-channel neural networks.
+Using [`tools/bughouse_theory_lab.py`](tools/bughouse_theory_lab.py), we replayed **`12,000` strict real-rules rated human games** (filtered from `14,500` FICS BPGN games, `2017–2025`) alongside causal counterfactual probes of our `130`-channel neural networks.
 
 ### 6.1 Skill Scaling Across the Human Rating Spectrum (`<1500` → `2300+` Grandmasters)
 
 | Elo Band | Games | Mean Think/Mv | Sit `>=8s`% | Drop Rate% | Med Hold(s) | Never Dropped% | Drop-Mate% | Mate / Resign / Flag % | Solid Opening% |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- | ---: |
-| **`<1500`** | 264 | 2.9s | 5.46% | 36.0% | 11.59s | 31.4% | 49.6% | 71% / 10% / 19% | 43.0% |
-| **`1500-1699`** | 1816 | 2.6s | 5.09% | 35.1% | 13.88s | 30.7% | 46.3% | 66% / 8% / 26% | 47.2% |
-| **`1700-1899`** | 3330 | 2.42s | 4.41% | 34.8% | 12.17s | 31.6% | 42.8% | 62% / 16% / 22% | 54.4% |
-| **`1900-2099`** | 4594 | 2.42s | 4.47% | 34.7% | 11.42s | 32.0% | 39.3% | 57% / 23% / 20% | 53.8% |
-| **`2100-2299`** | 915 | 2.17s | 3.94% | 34.0% | 10.85s | 33.4% | 37.9% | 57% / 26% / 18% | 48.4% |
-| **`2300+`** | 1058 | 2.22s | 3.3% | 33.1% | 7.0s | 35.9% | 40.8% | 62% / 26% / 12% | 41.6% |
+| **`<1500`** | 56 | 2.91s | 6.27% | 34.4% | 16.12s | 34.6% | 42.9% | 70% / 2% / 29% | 52.7% |
+| **`1500-1699`** | 685 | 2.56s | 5.35% | 34.6% | 15.18s | 31.6% | 45.1% | 68% / 15% / 17% | 48.2% |
+| **`1700-1899`** | 3043 | 2.27s | 4.27% | 34.8% | 13.21s | 31.9% | 43.8% | 62% / 20% / 18% | 50.9% |
+| **`1900-2099`** | 5700 | 2.08s | 3.73% | 34.9% | 11.92s | 32.0% | 40.7% | 58% / 22% / 19% | 50.4% |
+| **`2100-2299`** | 2163 | 1.84s | 3.14% | 34.5% | 10.17s | 32.7% | 39.9% | 58% / 23% / 19% | 51.4% |
+| **`2300+`** | 344 | 2.02s | 3.74% | 32.4% | 10.89s | 35.4% | 48.5% | 69% / 17% / 14% | 45.9% |
 
 #### Continuous Linear Slopes per `+100 Elo` (`n = 11,977` Rated Games)
 
 | Metric | Corpus Mean | Slope per `+100 Elo` | Pearson `r` | `t`-stat |
 | :--- | ---: | ---: | ---: | ---: |
-| Mean think time per move (seconds) | 2.43 | **`-0.043`** | `-0.094` | `-10.3` |
-| Intentional sit / deep-think turns >= 8s (%) | 4.36 | **`-0.192`** | `-0.171` | `-19.0` |
-| Drop rate when holding non-empty pocket (%) | 34.09 | **`-0.243`** | `-0.111` | `-12.2` |
-| Game length (total plies across both boards) | 105.48 | **`-1.023`** | `-0.077` | `-8.4` |
-| Wall-clock game duration (seconds) | 131.12 | **`-3.752`** | `-0.160` | `-17.8` |
-| Games decided by clock flag (%) | 20.33 | **`-1.203`** | `-0.074` | `-8.1` |
-| Games decided by resignation (%) | 18.97 | **`+2.099`** | `+0.133` | `+14.6` |
-| Games ending in a drop-checkmate @# (%) | 41.63 | **`-0.893`** | `-0.045` | `-4.9` |
-| Solid/Feeder opening selection (%) | 51.26 | **`-0.354`** | `-0.024` | `-2.7` |
+| Mean think time per move (seconds) | 2.07 | **`-0.110`** | `-0.286` | `-32.6` |
+| Intentional sit / deep-think turns >= 8s (%) | 3.74 | **`-0.317`** | `-0.198` | `-22.2` |
+| Drop rate when holding non-empty pocket (%) | 34.16 | **`-0.178`** | `-0.057` | `-6.2` |
+| Game length (total plies across both boards) | 103.34 | **`-0.660`** | `-0.035` | `-3.9` |
+| Wall-clock game duration (seconds) | 112.42 | **`-6.183`** | `-0.212` | `-23.8` |
+| Games decided by clock flag (%) | 18.54 | **`-0.174`** | `-0.008` | `-0.8` |
+| Games decided by resignation (%) | 21.08 | **`+0.869`** | `+0.037` | `+4.0` |
+| Games ending in a drop-checkmate @# (%) | 41.87 | **`-0.393`** | `-0.014` | `-1.5` |
+| Solid/Feeder opening selection (%) | 50.45 | **`-0.022`** | `-0.001` | `-0.1` |
 
 #### Law 1 — Carry vs. Weakest-Link in 4-Player Team Composition
-Across `11,967` decisive rated games, multivariate regression of team win probability on **Team Mean Elo Difference** and **Internal Partner Rating Gap (`|PartnerA - PartnerB|`)** yields **`+9.75%` per `+100` mean Elo** versus **`-0.11% ± 0.12%` per `+100` partner gap** (`t = -0.92`; `48.0%` win rate in `1077` equal-mean games with `>=200` Elo spread). **Implication:** Team average strength governs nearly 100% of outcome expectation, with only a ~2% weakest-link penalty on extreme `200+` Elo gaps.
+Across `11,977` decisive rated games, multivariate regression of team win probability on **Team Mean Elo Difference** and **Internal Partner Rating Gap (`|PartnerA - PartnerB|`)** yields **`+9.50%` per `+100` mean Elo** versus **`-0.13% ± 0.14%` per `+100` partner gap** (`t = -0.94`; `50.5%` win rate in `1100` equal-mean games with `>=200` Elo spread). **Implication:** Team average strength governs nearly 100% of outcome expectation, with only a ~2% weakest-link penalty on extreme `200+` Elo gaps.
 
 ### 6.2 Law 2 — Coupled Two-Board Opening Synergy (`1800+` Rated Games)
 Pairing **one `Solid/Feeder` board (`1.e4 e6` / `1.d4`) with one `Sharp/Open` board** achieves the highest team win rate (**`0.532`** across `851` games, peaking at **`0.600`** in `1.e4 e6 || 1.e4 d5`), outperforming both dual passive fortresses (`Solid + Solid`: `0.477` over `1,069` games; `e6 || e6`: `0.451`) and dual reckless brawls (`Sharp + Sharp`: `0.485`).
 
 ### 6.3 Law 3 — Causal Piece-in-Pocket Values, Clock Exchange Rates & Engine-Human Convergence
 
-#### Neural Probe: `before_v9_step0` (Causal In-Hand vs. On-Board Multiplier: **`1.39x`**)
+#### Neural Probe: `before_v9` (Causal In-Hand vs. On-Board Multiplier: **`1.3x`**)
 
 | Piece | Chess | Folklore | Engine Pocket (Pawns) | Closed King | Exposed King | Pocket / Board Ratio |
 | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **P** | 1 | 1.0 | **1.0** | 1.0 | **1.0** | **2.52x** |
-| **N** | 3 | 2.0 | **2.26** | 1.74 | **2.27** | **1.0x** |
-| **B** | 3 | 2.0 | **1.99** | 1.46 | **1.99** | **0.89x** |
-| **R** | 5 | 2.0 | **2.6** | 2.07 | **2.61** | **1.66x** |
-| **Q** | 9 | 4.0 | **3.74** | 2.66 | **3.75** | **0.88x** |
+| **P** | 1 | 1.0 | **1.0** | 1.0 | **1.0** | **2.1x** |
+| **N** | 3 | 2.0 | **2.35** | 2.0 | **2.35** | **0.98x** |
+| **B** | 3 | 2.0 | **2.05** | 1.68 | **2.05** | **0.94x** |
+| **R** | 5 | 2.0 | **2.69** | 2.21 | **2.69** | **1.58x** |
+| **Q** | 9 | 4.0 | **3.81** | 3.28 | **3.82** | **0.93x** |
 
-- **Clock-to-Material Exchange Rate:** At `120s` remaining, **`6.6s` of diagonal clock lead = `1.0` Pocket Pawn** (`dV = +0.2046` per `+10s`); at `20s` remaining, **`6.6s` = `1.0` Pocket Pawn**.
+- **Clock-to-Material Exchange Rate:** At `120s` remaining, **`5.2s` of diagonal clock lead = `1.0` Pocket Pawn** (`dV = +0.2562` per `+10s`); at `20s` remaining, **`5.2s` = `1.0` Pocket Pawn**.
 
 | Human Elo Band | Moves | Engine Top-1% | Engine Top-3% | **Drop-Move Top-1%** | Missed Drop Tactic% | Premature Reflex Drop% |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **`<1500`** | 220 | **40.0%** | 68.6% | **20.0%** | 6.4% | 6.4% |
-| **`1500-1699`** | 220 | **45.5%** | 72.3% | **21.2%** | 6.8% | 3.6% |
-| **`1700-1899`** | 220 | **45.9%** | 78.6% | **29.3%** | 2.3% | 4.1% |
-| **`1900-2099`** | 220 | **44.1%** | 75.0% | **34.5%** | 4.1% | 5.0% |
-| **`2100-2299`** | 220 | **49.5%** | 79.1% | **34.3%** | 3.2% | 3.2% |
-| **`2300+`** | 220 | **53.6%** | 84.5% | **44.1%** | 5.5% | 2.3% |
+| **`<1500`** | 220 | **46.8%** | 76.8% | **35.0%** | 6.4% | 3.6% |
+| **`1500-1699`** | 220 | **46.8%** | 75.0% | **25.0%** | 5.0% | 3.2% |
+| **`1700-1899`** | 220 | **54.5%** | 80.5% | **43.6%** | 3.2% | 2.7% |
+| **`1900-2099`** | 220 | **45.0%** | 76.4% | **19.5%** | 5.0% | 3.2% |
+| **`2100-2299`** | 220 | **49.1%** | 80.5% | **31.8%** | 1.8% | 3.2% |
+| **`2300+`** | 220 | **54.1%** | 79.1% | **42.9%** | 3.2% | 2.7% |
+
+#### Neural Probe: `after_phase1` (Causal In-Hand vs. On-Board Multiplier: **`1.3x`**)
+
+| Piece | Chess | Folklore | Engine Pocket (Pawns) | Closed King | Exposed King | Pocket / Board Ratio |
+| :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **P** | 1 | 1.0 | **1.0** | 1.0 | **1.0** | **2.1x** |
+| **N** | 3 | 2.0 | **2.35** | 2.01 | **2.35** | **0.98x** |
+| **B** | 3 | 2.0 | **2.05** | 1.68 | **2.05** | **0.94x** |
+| **R** | 5 | 2.0 | **2.69** | 2.21 | **2.69** | **1.58x** |
+| **Q** | 9 | 4.0 | **3.81** | 3.28 | **3.82** | **0.93x** |
+
+- **Clock-to-Material Exchange Rate:** At `120s` remaining, **`5.2s` of diagonal clock lead = `1.0` Pocket Pawn** (`dV = +0.2562` per `+10s`); at `20s` remaining, **`5.2s` = `1.0` Pocket Pawn**.
+
+| Human Elo Band | Moves | Engine Top-1% | Engine Top-3% | **Drop-Move Top-1%** | Missed Drop Tactic% | Premature Reflex Drop% |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`<1500`** | 220 | **46.8%** | 76.8% | **35.0%** | 6.4% | 3.6% |
+| **`1500-1699`** | 220 | **46.8%** | 75.0% | **25.0%** | 5.0% | 3.2% |
+| **`1700-1899`** | 220 | **54.5%** | 80.5% | **43.6%** | 3.2% | 2.7% |
+| **`1900-2099`** | 220 | **45.0%** | 76.4% | **19.5%** | 5.0% | 3.2% |
+| **`2100-2299`** | 220 | **49.1%** | 80.5% | **31.8%** | 1.8% | 3.2% |
+| **`2300+`** | 220 | **54.1%** | 79.1% | **42.9%** | 3.2% | 2.7% |
 
 ### 6.4 Behavioral Dynamics Across 120s Engine Match Suites
 
 | Match Arm | Games | Score | Contender Drop% | Opp Drop% | Mean Pocket (pts) | Med Hold (s) | Drop-Mates Given% | Contender Flag% |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `before_stock_equal_120s_live` | 60 | **0.4417** | 32.5% | 31.2% | 5.05 | 7.05s | 16.7% | 0.0% |
-| `before_stock_real_120s_live` | 29 | **0.9828** | 35.4% | 24.1% | 3.79 | 5.43s | 55.2% | 0.0% |
+| `before_stock_equal_120s` | 400 | **0.3937** | 32.5% | 32.8% | 5.03 | 7.04s | 19.2% | 0.0% |
+| `before_stock_real_120s` | 400 | **0.9912** | 33.9% | 25.5% | 4.07 | 6.54s | 60.2% | 0.0% |
+| `before_durative_equal_120s` | 200 | **0.255** | 37.0% | 30.2% | 4.01 | 5.89s | 13.5% | 0.0% |
+| `before_fairy_nnue_equal_120s` | 25 | **0.74** | 32.6% | 31.7% | 5.96 | 7.45s | 36.0% | 8.0% |
+| `before_fairy_nnue_real_120s` | 18 | **0.8333** | 35.2% | 30.4% | 6.12 | 4.86s | 44.4% | 0.0% |
+| `before_fairy_classic_equal_120s` | 20 | **0.75** | 34.0% | 30.2% | 5.72 | 5.89s | 35.0% | 5.0% |
 
 ---
 
