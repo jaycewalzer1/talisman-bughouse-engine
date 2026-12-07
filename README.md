@@ -2,8 +2,8 @@
 
 **Jayce Walzer** · Georgia Institute of Technology (PACE Phoenix Cluster) · Repository: [`talisman-bughouse-engine`](https://github.com/jaycewalzer1/talisman-bughouse-engine)
 
-> **Automated Paper Status (`2026-12-07 01:09 UTC`):** **STAGE 0 / 1 ACTIVE — 120s Before Baseline (89 / 1,600 games) + Phase 1 Launching**  
-> **Self-Play Corpus Generated:** `0` games (`0.0` training GPU-h logged) · **120s Match Games Scored:** `89` / `3,800` · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
+> **Automated Paper Status (`2026-12-07 01:11 UTC`):** **STAGE 0 / 1 ACTIVE — 120s Before Baseline (263 / 1,600 games) + Phase 1 Launching**  
+> **Self-Play Corpus Generated:** `0` games (`0.0` training GPU-h logged) · **120s Match Games Scored:** `263` / `3,800` · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
 > *This `README.md` is compiled automatically from tracked experimental artifacts in [`results/v9/`](results/v9/) via [`tools/generate_paper_readme.py`](tools/generate_paper_readme.py) after each campaign stage.*
 
 ---
@@ -14,7 +14,7 @@ Bughouse chess is a four-player, two-board, zero-sum continuous-time game of imp
 
 We present **Talisman v9**, a centralized two-board neural MCTS engine and dual-regime reinforcement learning system designed to dominate both **real continuous-time bughouse** and **lock-step equal-pace play** (`k=110`). Talisman v9 combines: (1) an exact real-rules joint-action search tree (`RealJointTree`) with explicit root `sit` actions, drop-blockable mate rules, and zero-overhead `1.33x` no-catch-up `SmartPruning` (`~25–30%` clock savings); (2) **`twin-s-v9`** (`1.63M` parameters), a hardware-co-designed `130`-plane twin-board residual network with dual cross-board `_BoardAttentionLite` layers, `[A+B, |A-B|]` value-difference pooling, a 20-way 5-second pocket `arrivals` head, an additive pass-logit `wait` head, a dynamic `think_gain` budget-scaling head, and a KataGo-style `optimistic_policy` head; and (3) a `5,640` GPU-hour two-phase league training curriculum on 32 NVIDIA Quadro RTX 6000 GPUs (**Phase 1**: dual-regime 40% equal-pace + 60% randomized-pace generalist with anti-cheese `dual` gating; **Phase 2**: warm-started, KL-anchored lock-step `k=110` sharpener against true stock-v3 `it13`).
 
-Even at **Step 0** (exact function-preserving initialization from `it13`, zero RL updates), Talisman v9's search and clock-pruning stack scores **98.3%** (`+702.3 Elo`, `29` games) against `upstream-it13` under real 120-second clocks while starting at **44.2%** (`60` games) at forced equal pace (`k=110`). After Phase 1 and Phase 2 training, Talisman v9 reaches ***(pending)*** at 120s lock-step equal pace and ***(pending)*** in real 120s bughouse against `upstream-it13` (and ***(pending)*** equal / ***(pending)*** real vs. `Fairy-Stockfish Bughouse NNUE`). Finally, we apply Talisman v9 alongside `12,000` rated human games (`<1500` to `2300+` Elo) to derive quantitative laws of bughouse opening synergy, causal piece-in-pocket values, and clock-to-material conversion.
+Even at **Step 0** (exact function-preserving initialization from `it13`, zero RL updates), Talisman v9's search and clock-pruning stack scores **99.2%** (`+828.8 Elo`, `119` games) against `upstream-it13` under real 120-second clocks while starting at **44.0%** (`125` games) at forced equal pace (`k=110`). After Phase 1 and Phase 2 training, Talisman v9 reaches ***(pending)*** at 120s lock-step equal pace and ***(pending)*** in real 120s bughouse against `upstream-it13` (and ***(pending)*** equal / ***(pending)*** real vs. `Fairy-Stockfish Bughouse NNUE`). Finally, we apply Talisman v9 alongside `12,000` rated human games (`<1500` to `2300+` Elo) to derive quantitative laws of bughouse opening synergy, causal piece-in-pocket values, and clock-to-material conversion.
 
 ---
 
@@ -103,14 +103,14 @@ We therefore designed **`twin-s-v9` (`1,634,929` parameters)** to keep the `128/
 
 | Stage | Milestone | Target Scope | Current Progress | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Stage 0** | Paired 120s **Before** Baseline + Step-0 Theory | `1,600` games (`6` arms) + `12,000` FICS games | `89 / 1,600` match games | `Running` |
-| **Stage 1** | **Phase 1 (`v9_p1`)** Dual-Regime Generalist | `3,500 GPU-h` (`50k` games/iter, `dual` gate) | `it0` (`0` games, `0.0` GPU-h) | `Queued` |
+| **Stage 0** | Paired 120s **Before** Baseline + Step-0 Theory | `1,600` games (`6` arms) + `12,000` FICS games | `263 / 1,600` match games | `Running` |
+| **Stage 1** | **Phase 1 (`v9_p1`)** Dual-Regime Generalist | `3,500 GPU-h` (`50k` games/iter, `dual` gate) | `it0` (`0` games, `0.0` GPU-h) | `Initializing` |
 | **Stage 2** | **Phase 2 (`v9_p2`)** Lock-Step `k=110` Sharpener | `1,850 GPU-h` (`it32` overlapped handoff) | `it0` (`0` games, `0.0` GPU-h) | `Awaiting P1 it32 Handoff` |
 | **Stage 3** | Paired 120s **After** Suite + Post-RL Theory | `2,200` games (`9` arms) + `3`-model probe | `0 / 2,200` match games | `Awaiting Stages 1 & 2` |
 
 | Lineage | Completed Iters | Self-Play Games | GPU-Hours Used | Promotions | Start `equal` / `free` | Latest `equal` / `free` | Status |
 | :--- | ---: | ---: | ---: | ---: | :---: | :---: | :--- |
-| **Phase 1 (`v9_p1`)** | `0` | `0` | `0.0` / `3500` | `0` | `-` / `-` | **`-`** / **`-`** | `Queued` |
+| **Phase 1 (`v9_p1`)** | `0` | `0` | `0.0` / `3500` | `0` | `-` / `-` | **`-`** / **`-`** | `Active` |
 | **Phase 2 (`v9_p2`)** | `0` | `0` | `0.0` / `1850` | `0` | `-` / `-` | **`-`** / **`-`** | `Awaiting P1 it32 Handoff` |
 
 ---
@@ -123,8 +123,10 @@ All benchmark arms use **120-second real bughouse clocks (`BASE_MS=120000`)**, s
 
 | Stage & Matchup Arm | Finished / Target | W - D - L | Contender Score | 95% Pair CI | Elo Diff |
 | :--- | ---: | :---: | ---: | :---: | ---: |
-| `before/stock_equal_120s` | `60 / 400` | 26 - 1 - 33 | **0.4417** | [0.332, 0.579] | **-40.7** |
-| `before/stock_real_120s` | `29 / 400` | 28 - 1 - 0 | **0.9828** | [0.947, 1.000] | **+702.3** |
+| `before/stock_equal_120s` | `125 / 400` | 54 - 2 - 69 | **0.4400** | [0.346, 0.522] | **-41.9** |
+| `before/stock_real_120s` | `119 / 400` | 117 - 2 - 0 | **0.9916** | [0.980, 1.000] | **+828.8** |
+| `before/durative_equal_120s` | `18 / 200` | 3 - 0 - 15 | **0.1667** | [0.008, 0.367] | **-279.6** |
+| `before/fairy_nnue_equal_120s` | `1 / 200` | 1 - 0 - 0 | **1.0000** | *(running)* | **-0.0** |
 
 ---
 
