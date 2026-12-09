@@ -88,7 +88,9 @@ side_jobs() { squeue -h -u "$USER" -o "%i %j %T" "$@" | awk -v m="mon_${RUN}_it"
 pilot_jobs() { squeue -h -u "$USER" -o "%i %j %T" "$@" | awk -v g="g2_${RUN}_" -v t="tg_${RUN}" -v b="lb_${RUN}" \
   'index($2, g) == 1 || $2 == t || $2 == b { print $1 }'; }
 cancel() {  # the chain, its workers and the league pilot's jobs (gate2 arms, think check, build), pending or running
-  say "CANCEL full_$RUN and sp_$RUN : $1"; sc -u "$USER" -n "full_$RUN"; sc -u "$USER" -n "sp_$RUN"
+  say "CANCEL full_$RUN and sp_$RUN : $1"
+  [ "$DRY_RUN" = 1 ] || bash cluster/alert_notify.sh alert "watchdog_cancel_$RUN" "CRITICAL: full_$RUN cancelled by watchdog: $1" 0 1 || true
+  sc -u "$USER" -n "full_$RUN"; sc -u "$USER" -n "sp_$RUN"
   local pilot; pilot=$(pilot_jobs | tr '\n' ' ')
   # shellcheck disable=SC2086  # word splitting: one id each
   [ -n "$pilot" ] && { say "CANCEL league pilot jobs: $pilot"; sc $pilot; }
@@ -170,7 +172,12 @@ monitor_pass() {
     before=0; [ -f "$ROOT/alerts.tsv" ] && before=$(wc -l < "$ROOT/alerts.tsv")
     $PY cluster/run_metrics.py "$ROOT" >/dev/null 2>>"$LOG" || say "run_metrics.py failed (stderr above)"
     $PY cluster/run_metrics.py --alerts "$ROOT" >/dev/null 2>>"$LOG" || say "run_metrics.py --alerts failed (stderr above)"
-    tail -n +"$((before + 1))" "$ROOT/alerts.tsv" 2>/dev/null | while IFS= read -r line; do say "ALERT $line"; done
+    tail -n +"$((before + 1))" "$ROOT/alerts.tsv" 2>/dev/null | while IFS= read -r line; do
+      say "ALERT $line"
+      if grep -qiw "stop" <<<"$line"; then
+        [ "$DRY_RUN" = 1 ] || bash cluster/alert_notify.sh alert "metrics_stop_$RUN" "WARNING ($RUN metrics): $line" || true
+      fi
+    done
   fi
 }
 
@@ -195,6 +202,7 @@ while :; do
   if [ -n "$GPU_HOURS" ] && [ ! -e "$ROOT/STOP_WORKERS" ]; then
     used=$(gpu_hours)
     say "GPU-hours $used of $GPU_HOURS"
+    [ "$DRY_RUN" = 1 ] || bash cluster/alert_notify.sh heartbeat "$RUN gpu_hours=$used/$GPU_HOURS" || true
     if awk -v u="$used" -v c="$GPU_HOURS" 'BEGIN { exit !(u >= c) }'; then stop_run "$used of $GPU_HOURS GPU-hours used"; fi
   fi
   if [ -z "$(queued)" ]; then

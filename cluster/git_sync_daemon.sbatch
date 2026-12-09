@@ -43,6 +43,8 @@ while true; do
   BENCH_TAG="$BENCH_TAG" P1_RUN="$P1_RUN" P2_RUN="$P2_RUN" \
     bash cluster/pace_cron_sync.sh "$REPO_DIR" || echo "[$(date -Is)] pace_cron_sync non-zero" >> "$LOG_FILE"
 
+  bash cluster/campaign_health_check.sh >> "$LOG_FILE" 2>&1 || true
+
   if grep -Fxq "stage3_final_done" "$STATE_FILE" 2>/dev/null; then
     ahead=$(git rev-list --count "origin/custom-engine..HEAD" 2>/dev/null || echo 0)
     if [ "$ahead" -eq 0 ]; then
