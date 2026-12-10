@@ -1,0 +1,15 @@
+{
+  "phase": "Phase 2 (v9_p2)",
+  "exists": true,
+  "gpu_hours_used": 0.0,
+  "stopped_reason": null,
+  "iterations_completed": 0,
+  "total_selfplay_games": 0,
+  "promotions": 0,
+  "incumbent_equal": null,
+  "incumbent_free": null,
+  "latest_equal": null,
+  "latest_free": null,
+  "iterations": [],
+  "anchors_120s": []
+}
