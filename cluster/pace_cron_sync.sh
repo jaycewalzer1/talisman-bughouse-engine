@@ -10,6 +10,7 @@ set -euo pipefail
 export PATH="/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
 REPO_DIR="${1:-$HOME/ps-bughouse-0/talisman-bughouse-engine}"
 cd "$REPO_DIR"
+[ -e "runs/campaign_v9/MAINTENANCE" ] && exit 0
 
 BENCH_TAG="${BENCH_TAG:-v9}"
 P1_RUN="${P1_RUN:-v9_p1}"

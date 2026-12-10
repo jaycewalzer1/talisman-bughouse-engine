@@ -167,8 +167,8 @@ while :; do
       trig="it\${dit} >= $P1_HANDOFF_ITER ($((P1_HANDOFF_ITER * GAMES_PER_ITER)) games)"
     elif [ "\$dit" -ge 15 ] && awk -v u="\$uh" -v h="$P1_HANDOFF_HOURS" 'BEGIN { exit !(u >= h) }'; then
       trig="gpu_hours \${uh} >= $P1_HANDOFF_HOURS at it\${dit}"
-    elif [ -z "\$p1_act" ] && [ "\$dit" -ge 1 ]; then
-      trig="$P1_RUN settled early at it\${dit}"
+    elif [ -z "\$p1_act" ] && [ "\$dit" -ge 1 ] && { [ -e "runs/full/$P1_RUN/STOP_WORKERS" ] || [ "\$dit" -ge "$P1_ITERS" ]; }; then
+      trig="$P1_RUN settled cleanly at it\${dit}/$P1_ITERS"
     fi
 
     if [ -n "\$trig" ]; then
@@ -234,7 +234,9 @@ while :; do
         bash cluster/sync_paper_and_push.sh "Stage 2 complete: $P2_RUN finished, $P1_RUN boosted to $SOLO_WORKERS workers" >> "\$LOG" 2>&1 || true
     fi
 
-    if [ -z "\$p1_act" ] && [ -z "\$p2_act" ]; then
+    p2_dit=\$( (find "runs/full/$P2_RUN/runs" -path "*/rl-it*/stages/iteration.done" 2>/dev/null || true) | wc -l | tr -d " " )
+    p1_dit=\$(p1_done_iters)
+    if [ -z "\$p1_act" ] && [ -z "\$p2_act" ] && [ "\$p1_dit" -ge 1 ] && [ "\$p2_dit" -ge 1 ] && { [ -e "runs/full/$P1_RUN/STOP_WORKERS" ] || [ "\$p1_dit" -ge "$P1_ITERS" ]; } && { [ -e "runs/full/$P2_RUN/STOP_WORKERS" ] || [ "\$p2_dit" -ge "$P2_ITERS" ]; }; then
       if [ -f "runs/full/$P1_RUN/models/twin-s-clock-w2w.onnx" ] && [ -f "runs/full/$P2_RUN/models/twin-s-clock-w2w.onnx" ]; then
         say "BOTH $P1_RUN and $P2_RUN complete! Submitting 34-job 120s AFTER Benchmark Suite + Auto-Report..."
         BENCH_TAG="$TAG" STAGE=after \

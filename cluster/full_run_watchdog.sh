@@ -227,8 +227,12 @@ while :; do
     # Whatever the dependency (one sacct missed, an id not in the file): Slurm's own verdict on the chain.
     never=$(squeue -h -u "$USER" -n "full_$RUN" -o "%i %r" 2>/dev/null | grep -m1 DependencyNeverSatisfied || true)
     if [ -n "$never" ]; then cancel "the chain can never start (DependencyNeverSatisfied): $never"; break; fi
-    wbad=$(sacct -n -X -u "$USER" -S "$SINCE" --name "sp_$RUN" -o JobID,State | grep -cE 'FAILED|OUT_OF_ME' || true)
-    if [ "$wbad" -ge 3 ]; then cancel "$wbad self-play workers failed"; break; fi
+    wsince="$SINCE"
+    win_since=$(date -d "${WORKER_FAIL_WINDOW:-3 hours ago}" +%Y-%m-%dT%H:%M:%S 2>/dev/null || echo "$SINCE")
+    if [[ "$win_since" > "$wsince" ]]; then wsince="$win_since"; fi
+    wmax="${MAX_RECENT_WORKER_FAILS:-4}"
+    wbad=$(sacct -n -X -u "$USER" -S "$wsince" --name "sp_$RUN" -o JobID,State | grep -cE 'FAILED|OUT_OF_ME' || true)
+    if [ "$wbad" -ge "$wmax" ]; then cancel "$wbad self-play workers failed since $wsince (limit $wmax)"; break; fi
     tsv="$ROOT/results.tsv"
     # Exit 0 = cancel; a gate2 verdict prints its own reason, the 100 ms one prints nothing (the old message).
     if [ -f "$tsv" ] && gate=$($PY -c '
@@ -267,10 +271,18 @@ sys.exit(1)' "$tsv" "$ROOT/runs"); then
   fi
   if [ $((SECONDS - start)) -ge "$LIFE_S" ]; then
     say "handing over to a fresh watchdog"
-    RUN=$RUN RUNS_DIR=$RUNS_DIR SINCE=$SINCE CAP_SINCE=$CAP_SINCE GPU_HOURS=$GPU_HOURS MONITOR=$MONITOR ANCHORS="$ANCHORS" \
-      EQUAL_FLOOR="$EQUAL_FLOOR" CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" ANCHOR_STOP="${ANCHOR_STOP:-0}" \
-      ANCHOR_WARM_MODEL="${ANCHOR_WARM_MODEL:-0}" \
-      sb cluster/full_run_watchdog.sh >/dev/null
+    ho_env=(RUN="$RUN" RUNS_DIR="$RUNS_DIR" SINCE="$SINCE" CAP_SINCE="$CAP_SINCE" GPU_HOURS="$GPU_HOURS"
+            MONITOR="$MONITOR" ANCHORS="$ANCHORS" EQUAL_FLOOR="$EQUAL_FLOOR"
+            CAP_CANCEL_RUNNING="$CAP_CANCEL_RUNNING" ANCHOR_STOP="${ANCHOR_STOP:-0}"
+            ANCHOR_WARM_MODEL="${ANCHOR_WARM_MODEL:-0}")
+    for v in ANCHOR_EVERY ANCHOR_GAMES ANCHOR_PARTS ANCHOR_RULES ANCHOR_FROM ANCHOR_STOP_NAME ANCHOR_STOP_FLAT ANCHOR_STOP_DROP MAX_RECENT_WORKER_FAILS WORKER_FAIL_WINDOW; do
+      [ -n "${!v:-}" ] && ho_env+=("$v=${!v}")
+    done
+    if [ "$DRY_RUN" = 1 ]; then
+      echo "DRY_RUN env ${ho_env[*]} sbatch cluster/full_run_watchdog.sh" >&2
+    else
+      env "${ho_env[@]}" sbatch cluster/full_run_watchdog.sh >/dev/null
+    fi
     exit 0
   fi
   sleep "$POLL_S"

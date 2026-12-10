@@ -5,6 +5,7 @@
 set -uo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$REPO_DIR"
+[ -e "runs/campaign_v9/MAINTENANCE" ] && exit 0
 CDIR="runs/campaign_v9"
 
 q=$(squeue -h -u "$USER" -o "%i %j %T %M" 2>/dev/null) || exit 0
