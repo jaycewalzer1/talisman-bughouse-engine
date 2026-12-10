@@ -281,7 +281,10 @@ if [ "$REPLACE_WD" = 1 ]; then
 elif [ "$REPLACE_PENDING" = 1 ]; then
   W="none submitted (the run's existing watchdog is kept; NEW_WATCHDOG=1 replaces it)"
 else
-  W=$(RUN="$RUN" RUNS_DIR="$RUNS_DIR" GPU_HOURS="$GPU_HOURS" sb --parsable cluster/full_run_watchdog.sh)
+  first_wd=""
+  [ "${RESUME:-0}" = 1 ] && first_wd=$(grep -m1 -E "watching full_${RUN}( |\$)" "$RUNS_DIR/$RUN/watchdog.log" 2>/dev/null | cut -c1-19 | tr ' ' T || true)
+  WD_CAP_SINCE="${CAP_SINCE:-$first_wd}"
+  W=$(RUN="$RUN" RUNS_DIR="$RUNS_DIR" GPU_HOURS="$GPU_HOURS" ${WD_CAP_SINCE:+CAP_SINCE="$WD_CAP_SINCE"} sb --parsable cluster/full_run_watchdog.sh)
 fi
 [ "$DRY_RUN" = 1 ] || printf '%s\n' "${ids[@]}" >> "$RUNS_DIR/$RUN/jobs.txt"
 if [ "$REPLACE_PENDING" = 1 ]; then
