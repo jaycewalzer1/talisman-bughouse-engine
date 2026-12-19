@@ -1,15 +1,15 @@
 {
   "phase": "Phase 1 (v9_p1)",
   "exists": true,
-  "gpu_hours_used": 1650.8,
+  "gpu_hours_used": 0.0,
   "stopped_reason": null,
-  "iterations_completed": 15,
-  "total_selfplay_games": 750000,
+  "iterations_completed": 20,
+  "total_selfplay_games": 1000000,
   "promotions": 2,
   "incumbent_equal": 0.3825,
   "incumbent_free": 0.9663,
-  "latest_equal": 0.4062,
-  "latest_free": 0.9587,
+  "latest_equal": 0.4125,
+  "latest_free": 0.9725,
   "iterations": [
     {
       "iter": 1,
@@ -115,6 +115,41 @@
       "gate2_equal": 0.4062,
       "gate2_free": 0.9587,
       "promoted": false
+    },
+    {
+      "iter": 16,
+      "games": 50000,
+      "gate2_equal": 0.4612,
+      "gate2_free": 0.965,
+      "promoted": false
+    },
+    {
+      "iter": 17,
+      "games": 50000,
+      "gate2_equal": 0.4188,
+      "gate2_free": 0.965,
+      "promoted": false
+    },
+    {
+      "iter": 18,
+      "games": 50000,
+      "gate2_equal": 0.4975,
+      "gate2_free": 0.9525,
+      "promoted": false
+    },
+    {
+      "iter": 19,
+      "games": 50000,
+      "gate2_equal": 0.41,
+      "gate2_free": 0.9563,
+      "promoted": false
+    },
+    {
+      "iter": 20,
+      "games": 50000,
+      "gate2_equal": 0.4125,
+      "gate2_free": 0.9725,
+      "promoted": false
     }
   ],
   "anchors_120s": [
@@ -136,6 +171,16 @@
       "ci": [
         -45.2,
         25.4
+      ]
+    },
+    {
+      "iter": 15,
+      "games": 400,
+      "score": 0.5413,
+      "elo": 28.7,
+      "ci": [
+        -9.4,
+        59.2
       ]
     }
   ]

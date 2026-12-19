@@ -2,8 +2,8 @@
 
 **Jayce Walzer** · Georgia Institute of Technology (PACE Phoenix Cluster) · Repository: [`talisman-bughouse-engine`](https://github.com/jaycewalzer1/talisman-bughouse-engine)
 
-> **Automated Paper Status (`2026-12-17 08:39 UTC`):** **STAGE 1 RUNNING — Phase 1 Dual-Regime Generalist (it15, 750,000 games)**  
-> **Self-Play Corpus Generated:** `750,000` games (`1,650.8` training GPU-h logged) · **120s Match Games Scored:** `1,063` / `3,800` · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
+> **Automated Paper Status (`2026-12-19 05:40 UTC`):** **STAGE 1 RUNNING — Phase 1 Dual-Regime Generalist (it20, 1,000,000 games)**  
+> **Self-Play Corpus Generated:** `1,000,000` games (`0.0` training GPU-h logged) · **120s Match Games Scored:** `1,063` / `3,800` · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
 > *This `README.md` is compiled automatically from tracked experimental artifacts in [`results/v9/`](results/v9/) via [`tools/generate_paper_readme.py`](tools/generate_paper_readme.py) after each campaign stage.*
 
 ---
@@ -104,13 +104,13 @@ We therefore designed **`twin-s-v9` (`1,634,929` parameters)** to keep the `128/
 | Stage | Milestone | Target Scope | Current Progress | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **Stage 0** | Paired 120s **Before** Baseline + Step-0 Theory | `1,600` games (`6` arms) + `12,000` FICS games | `1,063 / 1,600` match games | `Running` |
-| **Stage 1** | **Phase 1 (`v9_p1`)** Dual-Regime Generalist | `3,500 GPU-h` (`50k` games/iter, `dual` gate) | `it15` (`750,000` games, `1650.8` GPU-h) | `Running` |
+| **Stage 1** | **Phase 1 (`v9_p1`)** Dual-Regime Generalist | `3,500 GPU-h` (`50k` games/iter, `dual` gate) | `it20` (`1,000,000` games, `0.0` GPU-h) | `Running` |
 | **Stage 2** | **Phase 2 (`v9_p2`)** Lock-Step `k=110` Sharpener | `1,850 GPU-h` (`it32` overlapped handoff) | `it0` (`0` games, `0.0` GPU-h) | `Awaiting P1 it32 Handoff` |
 | **Stage 3** | Paired 120s **After** Suite + Post-RL Theory | `2,200` games (`9` arms) + `3`-model probe | `0 / 2,200` match games | `Awaiting Stages 1 & 2` |
 
 | Lineage | Completed Iters | Self-Play Games | GPU-Hours Used | Promotions | Start `equal` / `free` | Latest `equal` / `free` | Status |
 | :--- | ---: | ---: | ---: | ---: | :---: | :---: | :--- |
-| **Phase 1 (`v9_p1`)** | `15` | `750,000` | `1650.8` / `3500` | `2` | `0.3825` / `0.9663` | **`0.4062`** / **`0.9587`** | `Active` |
+| **Phase 1 (`v9_p1`)** | `20` | `1,000,000` | `0.0` / `3500` | `2` | `0.3825` / `0.9663` | **`0.4125`** / **`0.9725`** | `Active` |
 | **Phase 2 (`v9_p2`)** | `0` | `0` | `0.0` / `1850` | `0` | `-` / `-` | **`-`** / **`-`** | `Awaiting P1 it32 Handoff` |
 
 #### Gate2 Dual-Arm Progression (`60s` Real Rules vs. Champion, Milestone & Promoted Iterations)
@@ -122,6 +122,7 @@ We therefore designed **`twin-s-v9` (`1,634,929` parameters)** to keep the `128/
 | Phase 1 | `it9` | `50,000` | **0.4200** | **0.9762** | YES |
 | Phase 1 | `it10` | `50,000` | **0.4688** | **0.9738** | YES |
 | Phase 1 | `it15` | `50,000` | **0.4062** | **0.9587** | no |
+| Phase 1 | `it20` | `50,000` | **0.4125** | **0.9725** | no |
 
 #### Fixed-Anchor 120-Second Progression vs. `upstream-it13` (`400` Games per Anchor Read, Real Rules)
 
@@ -129,6 +130,7 @@ We therefore designed **`twin-s-v9` (`1,634,929` parameters)** to keep the `128/
 | :--- | ---: | ---: | ---: | ---: | :---: |
 | Phase 1 | `it5` | 400 | **0.4450** | **-38.4** | [-88, -5] |
 | Phase 1 | `it10` | 400 | **0.4963** | **-2.6** | [-45, +25] |
+| Phase 1 | `it15` | 400 | **0.5413** | **+28.7** | [-9, +59] |
 
 ---
 
