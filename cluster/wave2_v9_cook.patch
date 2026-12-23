@@ -1,0 +1,343 @@
+diff --git a/engine/src/environment/time_state.h b/engine/src/environment/time_state.h
+index 4caa631..9d1a840 100644
+--- a/engine/src/environment/time_state.h
++++ b/engine/src/environment/time_state.h
+@@ -315,6 +315,14 @@ public:
+     bool is_clocked() const { return clocked_; }
+     bool is_durative() const { return durative_.active; }
+     bool is_real_joint() const { return (durative_.realJointFlags & REAL_JOINT_ACTIVE) != 0; }
++    bool has_seat_clocks() const { return durative_.active || is_real_joint(); }
++    int32_t seat_clock_ms(int board, Stockfish::Color side) const {
++        return has_seat_clocks() ? durative_.clockMs[seat_of(board, side)] : MAX_LEAD_MS;
++    }
++    int32_t root_action_ms(Stockfish::Color team) const {
++        return has_seat_clocks() && durative_.rootMoveMs > 0
++            ? durative_.rootMoveMs : next_move_time_ms(team);
++    }
+     bool last_ply_no_move() const { return (durative_.realJointFlags & REAL_JOINT_NO_MOVE) != 0; }
+ 
+     /**
+@@ -426,13 +434,25 @@ public:
+      * other team never gains the right to. A legacy state answers can_sit().
+      */
+     bool can_sit_through(Stockfish::Color team, int actions) const {
+-        if (!clocked_ || !sitGate_) {
++        if (!clocked_) {
+             return can_sit(team);
+         }
+-        return can_sit(team)
+-            && static_cast<int64_t>(lead_ms(team))
+-                   >= next_move_time_ms(team)
+-                       + static_cast<int64_t>(std::max(actions, 1) - 1) * moveTimeMs_[team];
++        const int64_t requiredLeadMs =
++            next_move_time_ms(team)
++            + static_cast<int64_t>(std::max(actions, 1) - 1) * moveTimeMs_[team];
++        if (!can_sit(team) || static_cast<int64_t>(lead_ms(team)) < requiredLeadMs) {
++            return false;
++        }
++        if (durative_.active || is_real_joint()) {
++            const int seatA = seat_of(BOARD_A_IDX, team);
++            const int seatB = seat_of(BOARD_B_IDX, ~team);
++            const int32_t minTeamClock = std::min(
++                durative_.clockMs[seatA], durative_.clockMs[seatB]);
++            if (static_cast<int64_t>(minTeamClock) <= requiredLeadMs) {
++                return false;
++            }
++        }
++        return true;
+     }
+ 
+     /**
+diff --git a/engine/src/nn/engine.cc b/engine/src/nn/engine.cc
+index eb53bcb..00d293f 100644
+--- a/engine/src/nn/engine.cc
++++ b/engine/src/nn/engine.cc
+@@ -953,13 +953,17 @@ bool Engine::runInferenceHalf(const __half* obs, HalfInferenceOutputs& outputs,
+ }
+ 
+ bool Engine::enqueueInferenceHalf(const __half* obs, size_t workerIndex,
+-                                  const float* wideExtras) {
+-    return enqueueInferenceHalfImpl(obs, workerIndex, true, wideExtras);
++                                  const float* wideExtras,
++                                  bool copyAuxiliaryOutputs,
++                                  bool copyWaitOutput) {
++    return enqueueInferenceHalfImpl(
++        obs, workerIndex, copyAuxiliaryOutputs, wideExtras, copyWaitOutput);
+ }
+ 
+ bool Engine::enqueueInferenceHalfImpl(const __half* obs, size_t workerIndex,
+                                       bool copyAuxiliaryOutputs,
+-                                      const float* wideExtras) {
++                                      const float* wideExtras,
++                                      bool copyWaitOutput) {
+     if (!obs || workerIndex >= m_executionStates.size() ||
+         !checkCuda(cudaSetDevice(m_deviceId), "cudaSetDevice")) {
+         return false;
+@@ -1029,7 +1033,7 @@ bool Engine::enqueueInferenceHalfImpl(const __half* obs, size_t workerIndex,
+         state.inferencePending = false;
+         return false;
+     }
+-    if (!m_arrivalsName.empty() &&
++    if (copyAuxiliaryOutputs && !m_arrivalsName.empty() &&
+         !checkCuda(cudaMemcpyAsync(state.hostArrivalsHalf, state.deviceArrivalsBuffer,
+                                    m_batchSize * NB_ARRIVALS_VALUES * sizeof(__half),
+                                    cudaMemcpyDeviceToHost, state.stream),
+@@ -1038,7 +1042,7 @@ bool Engine::enqueueInferenceHalfImpl(const __half* obs, size_t workerIndex,
+         state.inferencePending = false;
+         return false;
+     }
+-    if (!m_thinkGainName.empty() &&
++    if (copyAuxiliaryOutputs && !m_thinkGainName.empty() &&
+         !checkCuda(cudaMemcpyAsync(state.hostThinkGainHalf, state.deviceThinkGainBuffer,
+                                    m_batchSize * NB_THINK_GAIN_VALUES * sizeof(__half),
+                                    cudaMemcpyDeviceToHost, state.stream),
+@@ -1047,7 +1051,7 @@ bool Engine::enqueueInferenceHalfImpl(const __half* obs, size_t workerIndex,
+         state.inferencePending = false;
+         return false;
+     }
+-    if (!m_waitName.empty() &&
++    if (copyWaitOutput && !m_waitName.empty() &&
+         !checkCuda(cudaMemcpyAsync(state.hostWaitHalf, state.deviceWaitBuffer,
+                                    m_batchSize * NB_WAIT_VALUES * sizeof(__half),
+                                    cudaMemcpyDeviceToHost, state.stream),
+diff --git a/engine/src/nn/engine.h b/engine/src/nn/engine.h
+index 379b527..dc9cad2 100644
+--- a/engine/src/nn/engine.h
++++ b/engine/src/nn/engine.h
+@@ -115,7 +115,9 @@ public:
+     // (wideInputs()) gets them as its extra planes; a narrow one ignores
+     // them. Null for a wide network: the extra planes are 0.
+     bool enqueueInferenceHalf(const __half* obs, size_t workerIndex = 0,
+-                              const float* wideExtras = nullptr);
++                              const float* wideExtras = nullptr,
++                              bool copyAuxiliaryOutputs = true,
++                              bool copyWaitOutput = true);
+     bool synchronizeInferenceHalf(HalfInferenceOutputs& outputs,
+                                   size_t workerIndex = 0);
+ 
+@@ -236,7 +238,8 @@ private:
+     bool initializeResources();
+     bool enqueueInferenceHalfImpl(const __half* obs, size_t workerIndex,
+                                   bool copyAuxiliaryOutputs,
+-                                  const float* wideExtras = nullptr);
++                                  const float* wideExtras = nullptr,
++                                  bool copyWaitOutput = true);
+     bool runInferenceHalfImpl(const __half* obs, HalfInferenceOutputs& outputs,
+                               size_t workerIndex, bool copyAuxiliaryOutputs,
+                               const float* wideExtras = nullptr);
+diff --git a/engine/src/nn/engine_ort.cc b/engine/src/nn/engine_ort.cc
+index 9584f1b..9139db3 100644
+--- a/engine/src/nn/engine_ort.cc
++++ b/engine/src/nn/engine_ort.cc
+@@ -437,7 +437,9 @@ bool Engine::loadNetwork(const std::string& onnxFile,
+ }
+ 
+ bool Engine::enqueueInferenceHalf(const __half* obs, size_t workerIndex,
+-                                  const float* wideExtras) {
++                                  const float* wideExtras,
++                                  bool /*copyAuxiliaryOutputs*/,
++                                  bool /*copyWaitOutput*/) {
+     if (!obs || !m_ort || m_ort->sessions.empty() ||
+         workerIndex >= m_ort->workers.size()) {
+         return false;
+diff --git a/engine/src/search/agent.cc b/engine/src/search/agent.cc
+index 6f8ce34..32fc92e 100644
+--- a/engine/src/search/agent.cc
++++ b/engine/src/search/agent.cc
+@@ -1072,8 +1072,11 @@ bool Agent::action_walks_into_certified_mate(
+                         remaining_ms()));
+         // Their proofs run under the clock this action leaves them: the
+         // probe and the certifier only claim a line their lead can pay for.
++        const TimeState probeClock = afterAction.can_sit_through(~teamSide, 3)
++            ? afterAction
++            : TimeState::legacy(~teamSide, true);
+         const bool found = probe_position_mate(
+-            board, ~teamSide, afterAction,
++            board, ~teamSide, probeClock,
+             SearchParams::SELECTED_MOVE_PROBE_NODE_BUDGET, probeMs, abort,
+             reply, replyPly, replyPv, {}, false, &probeNodes);
+         if (stats) {
+@@ -3942,8 +3945,11 @@ void Agent::verify_root_action_slice(
+         int replyPly = 0;
+         string replyPv;
+         uint64_t probeNodes = 0;
++        const TimeState probeClock = afterAction.can_sit_through(~teamSide, 3)
++            ? afterAction
++            : TimeState::legacy(~teamSide, true);
+         const bool found = probe_position_mate(
+-            board, ~teamSide, afterAction,
++            board, ~teamSide, probeClock,
+             SearchParams::SELECTED_MOVE_PROBE_NODE_BUDGET,
+             std::max(1, std::min(probeMs, remaining_ms())), abort,
+             reply, replyPly, replyPv, {}, false, &probeNodes);
+@@ -6753,8 +6759,12 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
+     std::unordered_map<RootActionKey, RootActionVerdict, RootActionKeyHash>
+         verifierVerdicts;
+     ConcurrentVerifierStats verifierStats;
+-    const bool runConcurrentVerifier = selectedMoveCertReserveMs > 0
+-        && runRootScan && moveTimeMs > 0;
++    const bool canVerifyRootActions =
++        options.search.certifySelectedMove
++        && !searchTime_.can_sit_through(teamSide, OPPONENT_PROOF_HORIZON_MOVES)
++        && !options.background && options.search.enableMateProbe;
++    const bool runConcurrentVerifier = canVerifyRootActions
++        && runRootScan && (moveTimeMs > 0 || targetNodes >= 1600);
+ 
+     const auto start_root_probe = [&] {
+         const bool runInternalProbe =
+@@ -7201,6 +7211,9 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
+                     // an action that stops leading stops being searched and
+                     // the rest of the move goes to whichever leads now.
+                     const auto remaining_move_ms = [&] {
++                        if (moveTimeMs <= 0) {
++                            return 60000;
++                        }
+                         return std::max(
+                             0, moveTimeMs - static_cast<int>(searchInfo.elapsed()));
+                     };
+@@ -8706,6 +8719,64 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
+             
+             result = rootNode->get_joint_action(bestIdx);
+ 
++            // Never sit (MOVE_NONE) on an on-turn board with legal moves when:
++            //   (1) our side is in an unblockable check and lacks a multi-move
++            //       clock lead, or
++            //   (2) our seat clock on that board is in flag-danger emergency
++            //       (<= max(2500ms, 4 * rootActionMs)) without a matching clock lead.
++            {
++                const int32_t lowClockSafetyMs = std::max<int32_t>(
++                    2500, 4 * std::max<int32_t>(100, searchTime_.root_action_ms(teamSide)));
++                const auto sits_unsafe_board = [&](const JointActionCandidate& cand) {
++                    for (int b : {BOARD_A, BOARD_B}) {
++                        const Stockfish::Color ourColor = b == BOARD_A ? teamSide : ~teamSide;
++                        const Stockfish::Move mv = b == BOARD_A ? cand.moveA : cand.moveB;
++                        if (mv != Stockfish::MOVE_NONE
++                            || board.side_to_move(b) != ourColor
++                            || !board.has_any_legal_move(b)) {
++                            continue;
++                        }
++                        if (rootNode->get_node_type() != NodeType::WIN
++                            && !searchTime_.can_sit_through(teamSide, 2)
++                            && board.is_in_check(b)
++                            && !board.can_partner_provide_blocking_piece(
++                                b, ourColor, /*teamHasTimeAdvantage=*/true,
++                                /*assumePartnerCanBlock=*/true)) {
++                            return true;
++                        }
++                        if (searchTime_.has_seat_clocks()
++                            && searchTime_.seat_clock_ms(b, ourColor) <= lowClockSafetyMs
++                            && searchTime_.lead_ms(teamSide) < lowClockSafetyMs) {
++                            return true;
++                        }
++                    }
++                    return false;
++                };
++                if (sits_unsafe_board(result)) {
++                    int bestEscapeIdx = -1;
++                    int bestEscapeVisits = -1;
++                    float bestEscapeQ = -2.0f;
++                    const size_t limit = std::min({numChildren, numGenerated});
++                    for (size_t i = 0; i < limit; ++i) {
++                        if (static_cast<int>(i) == hybridExcluded) continue;
++                        if (children[i] && children[i]->get_node_type() == NodeType::WIN) continue;
++                        const JointActionCandidate cand = rootNode->get_joint_action(static_cast<int>(i));
++                        if (sits_unsafe_board(cand)) continue;
++                        const float q = rootNode->get_child_q(static_cast<int>(i));
++                        if (visits[i] > bestEscapeVisits
++                            || (visits[i] == bestEscapeVisits && q > bestEscapeQ)) {
++                            bestEscapeVisits = visits[i];
++                            bestEscapeQ = q;
++                            bestEscapeIdx = static_cast<int>(i);
++                        }
++                    }
++                    if (bestEscapeIdx >= 0) {
++                        bestIdx = bestEscapeIdx;
++                        result = rootNode->get_joint_action(bestIdx);
++                    }
++                }
++            }
++
+             // A win the tree proved during this search answers to the same
+             // test the scans above passed. The proof is what put this action
+             // ahead of the rest, so when the race is lost the move is the best
+diff --git a/engine/src/search/searchthread.cc b/engine/src/search/searchthread.cc
+index 932f5f7..403bf8b 100644
+--- a/engine/src/search/searchthread.cc
++++ b/engine/src/search/searchthread.cc
+@@ -1610,7 +1610,9 @@ void SearchThread::run_iteration(Board& board, Engine* engine,
+         }
+         if (!engine->enqueueInferenceHalf(
+                 initialBatch.observations, inferenceWorkerIndex,
+-                initialBatch.wideExtras.data())) {
++                initialBatch.wideExtras.data(),
++                runtimeConfig.enableWdlEval || runtimeConfig.movesLeftDiscount > 0.0f,
++                runtimeConfig.useWaitHead)) {
+             abort_batch(initialBatch);
+             throw std::runtime_error("Batch inference submission failed");
+         }
+@@ -1646,7 +1648,9 @@ void SearchThread::run_iteration(Board& board, Engine* engine,
+         // overwrite the outputs process_batch is about to read.
+         if (!engine->enqueueInferenceHalf(
+                 lookaheadBatch.observations, inferenceWorkerIndex,
+-                lookaheadBatch.wideExtras.data())) {
++                lookaheadBatch.wideExtras.data(),
++                runtimeConfig.enableWdlEval || runtimeConfig.movesLeftDiscount > 0.0f,
++                runtimeConfig.useWaitHead)) {
+             process_batch(completedBatch, inferenceOutputs);
+             abort_batch(lookaheadBatch);
+             throw std::runtime_error("Batch inference submission failed");
+diff --git a/engine/tests/test_v9_features.cc b/engine/tests/test_v9_features.cc
+index 5900173..75bca92 100644
+--- a/engine/tests/test_v9_features.cc
++++ b/engine/tests/test_v9_features.cc
+@@ -265,3 +265,50 @@ TEST_F(V9FeaturesTest, OpponentStockV3AllowsWideLearnerAgainstNarrowOpponentInSe
+     std::filesystem::remove_all(tmp, ec);
+ }
+ #endif
++
++TEST_F(V9FeaturesTest, RealJointCanSitThroughRequiresActualClockLeadAndSurvival) {
++    DurativeConfig cfg;
++    cfg.wideInputs = true;
++    cfg.flagLoss = true;
++    cfg.rootMoveTimeMs = 500;
++    // White seats (Aw=0, Bb=3): 16s; Black seats (Ab=1, Bw=2): 20s -> White is -4000 ms behind.
++    cfg.seatClocksMs = {16000, 20000, 20000, 16000};
++    cfg.seatPaceMs = {500, 500, 500, 500};
++
++    const TimeState base = TimeState::clocked(Stockfish::WHITE, -4000, 500, 500)
++                               .with_sit_gate(false)
++                               .with_sit_plane_always(true);
++    const TimeState t =
++        TimeState::real_joint(base, Stockfish::WHITE, Stockfish::WHITE, Stockfish::WHITE, cfg);
++
++    // 1-turn sitting remains legal for both teams under real rules.
++    EXPECT_TRUE(t.can_sit(Stockfish::WHITE));
++    EXPECT_TRUE(t.can_sit(Stockfish::BLACK));
++    // White is behind by 4s, so White CANNOT sit a board through a multi-move mating line.
++    EXPECT_FALSE(t.can_sit_through(Stockfish::WHITE, 1));
++    EXPECT_FALSE(t.can_sit_through(Stockfish::WHITE, 4));
++    // Black is ahead by 4000 ms at 500 ms/move -> covers up to 8 moves, not 9.
++    EXPECT_TRUE(t.can_sit_through(Stockfish::BLACK, 1));
++    EXPECT_TRUE(t.can_sit_through(Stockfish::BLACK, 8));
++    EXPECT_FALSE(t.can_sit_through(Stockfish::BLACK, 9));
++}
++
++TEST_F(V9FeaturesTest, RealJointSeatClockAndRootActionAccessorsReportConfiguredClocks) {
++    DurativeConfig cfg;
++    cfg.wideInputs = true;
++    cfg.flagLoss = true;
++    cfg.rootMoveTimeMs = 500;
++    cfg.seatClocksMs = {1400, 103973, 103354, 104110};
++    cfg.seatPaceMs = {500, 500, 500, 500};
++
++    const TimeState base = TimeState::clocked(Stockfish::WHITE, 137, 500, 500)
++                               .with_sit_gate(false)
++                               .with_sit_plane_always(true);
++    const TimeState t0 =
++        TimeState::real_joint(base, Stockfish::WHITE, Stockfish::WHITE, Stockfish::WHITE, cfg);
++
++    EXPECT_TRUE(t0.has_seat_clocks());
++    EXPECT_EQ(t0.seat_clock_ms(0, Stockfish::WHITE), 1400);
++    EXPECT_EQ(t0.seat_clock_ms(0, Stockfish::BLACK), 103973);
++    EXPECT_EQ(t0.root_action_ms(Stockfish::WHITE), 500);
++}

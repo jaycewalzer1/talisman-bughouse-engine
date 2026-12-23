@@ -493,6 +493,8 @@ class FairyPlayer:
         self._dead = False  # our last search said we are mated without help
         self._partner_sit = False  # partner asked us to sit
         self._partner_state: dict[str, bool] = {"dead": False, "fast": False}
+        self._last_sent_ptells: tuple[str, ...] = ()
+        self._last_wait_fens: tuple[str, str] | None = None
 
     def _msg(self, word: str) -> Message:
         return Message(from_seat=self.seat, to_seat=PARTNER[self.seat], token=f"fairy_{word.split()[0]}", sent_ms=0,
@@ -544,21 +546,40 @@ class FairyPlayer:
         else:
             think = int(round(res.nodes * self.ms_per_node))
         self.charged_ms_total += think
-        msgs = tuple(self._msg(w) for w in res.ptells if w.split()[0] in ("sit", "x", "dead", "fast", "slow", "go"))
-        words = [w.split()[0] for w in res.ptells]
+        words = [w.split()[0] for w in res.ptells if w]
+        will_sit_for_piece = res.wants_piece and own - think > int(obs.clocks_ms[OPPONENT[partner]])
+        filtered_ptells = []
+        for w in res.ptells:
+            head = w.split()[0] if w else ""
+            if head not in ("sit", "x", "dead", "fast", "slow", "go"):
+                continue
+            if will_sit_for_piece and head == "x":
+                continue
+            if not filtered_ptells or filtered_ptells[-1] != w:
+                filtered_ptells.append(w)
+        ptell_tuple = tuple(filtered_ptells)
+        cur_fens = (obs.fens["A"], obs.fens["B"])
+        if (will_sit_for_piece or (self._dead and own - think > SIT_FLOOR_MS)) and self._last_wait_fens == cur_fens and ptell_tuple == self._last_sent_ptells:
+            msgs = ()
+        else:
+            msgs = tuple(self._msg(w) for w in ptell_tuple)
+            self._last_sent_ptells = ptell_tuple
         if "dead" in words:
             self._dead = True
-        if "x" in words:
+        if "x" in words and not will_sit_for_piece:
             self._dead = False
-        if res.wants_piece and own - think > int(obs.clocks_ms[OPPONENT[partner]]):
-            # Fairy waits for the piece while its clock exceeds the partner's opponent's (search.cpp)
+        if will_sit_for_piece:
+            # Fairy waits for the piece while its clock exceeds the partners opponents (search.cpp)
             self.sits += 1
+            self._last_wait_fens = cur_fens
             return Decision(kind="wait", think_ms=think, wait_ms=think + self.sit_ms, nodes=res.nodes,
                             messages=msgs, stall_reason="fairy_wants_piece")
         if self._dead and own - think > SIT_FLOOR_MS:
             self.sits += 1
+            self._last_wait_fens = cur_fens
             return Decision(kind="wait", think_ms=think, wait_ms=think + self.sit_ms, nodes=res.nodes,
                             messages=msgs, stall_reason="fairy_dead")
+        self._last_wait_fens = None
         move = res.move
         if move not in obs.legal_moves:
             alt = {"e1h1": "e1g1", "e1a1": "e1c1", "e8h8": "e8g8", "e8a8": "e8c8"}.get(move or "")

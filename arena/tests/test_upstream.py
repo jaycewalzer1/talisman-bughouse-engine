@@ -1153,3 +1153,18 @@ def test_engine_options_join_the_measurement_key_and_the_measurement(tmp_path):
     apply_ms_per_node(for_evaluation(pool, opponent="upstream-it13", contender_kw={**hyb, "ms_per_node": "measure"}),
                       str(tmp_path / "ms2.json"), measure_upstream=fake)
     assert calls == [({"durative_tree": False, "sit_gate": True, "hybrid_mode": "gate"}, {})]
+
+
+def test_low_clock_teammate_caps_shared_serial_budget_and_prevents_sit_flag():
+    proc = FakeProcess(move_a=None, move_b="e2e4", nodes=100)
+    ctl = Wave2TeamController("T2", proc, clock_k=110, min_nodes=100, max_nodes=3200,
+                              ms_per_node=0.1, serial=True, think_head=True)
+    # B_white has 92s, partner A_black has 180ms: B_white must skip think_head look and cap to min_nodes
+    dec_b = ctl.decide("B_white", _obs("B_white", clocks(92_000, 180, 92_000, 270), ["e2e4", "d2d4"]))
+    assert dec_b.kind == "move" and dec_b.uci == "e2e4"
+    assert ctl.think_looks == 0
+    assert proc.calls[0]["nodes"] == 100
+    # A_black with 158ms left and behind on clock must NOT upstream_pass into flag when legal moves exist
+    ctl._cache = None
+    dec_a = ctl.decide("A_black", _obs("A_black", clocks(91_800, 158, 91_700, 270), ["e7e5", "d7d5"]))
+    assert dec_a.kind == "move" and dec_a.uci in ("e7e5", "d7d5")

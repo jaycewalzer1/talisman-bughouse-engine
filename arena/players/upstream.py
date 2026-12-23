@@ -626,7 +626,12 @@ class UpstreamTeamController:
             think, nodes = max(0, ready - obs.now_ms), 0
             self.tracker.observe(obs.fens, obs.clocks_ms, obs.to_move)
         else:
-            budget = self.budget(obs.clocks_ms[seat])
+            eff_clock = int(obs.clocks_ms[seat])
+            if self.serial and self.clock_k is not None:
+                partner_clocks = [int(obs.clocks_ms[s]) for s in team_seats(self.team) if s != seat]
+                if partner_clocks and 0 < min(partner_clocks) < 3000:
+                    eff_clock = min(eff_clock, max(250, 2 * min(partner_clocks)))
+            budget = self.budget(eff_clock)
             budget_ms = int(round(budget * self.ms_per_node))
             opts = self.time_options(obs, budget_ms)
             self.last_options = dict(opts)
@@ -649,10 +654,15 @@ class UpstreamTeamController:
                            obs.clocks_ms)
         move = _legalize(res.move_for(board), list(obs.legal_moves))
         if move is None and res.move_for(board) is None and not res.no_root:
-            self.passes += 1
-            sit = self.sit_ms if self.sit_ms is not None else sit_default
-            return Decision(kind="wait", think_ms=think, wait_ms=think + int(sit), nodes=nodes, eval=res.q,
-                            stall_reason="upstream_pass")
+            rem_after_think = int(obs.clocks_ms[seat]) - int(think)
+            lead = lead_ms(obs.clocks_ms, self.team)
+            if not (self.clock_k is not None and rem_after_think <= 1500 and lead < 2500):
+                self.passes += 1
+                sit = int(self.sit_ms if self.sit_ms is not None else sit_default)
+                if self.clock_k is not None and lead < 2500 and rem_after_think > 1500:
+                    sit = min(sit, max(1, rem_after_think - 1200))
+                return Decision(kind="wait", think_ms=think, wait_ms=think + sit, nodes=nodes, eval=res.q,
+                                stall_reason="upstream_pass")
         if move is None:
             self.fallback_moves += 1
             b = parse_board(obs.fens[board])
@@ -1213,7 +1223,8 @@ class Wave2TeamController(UpstreamTeamController):
     def _search(self, seat: str, obs: Observation, budget: int, opts: dict) -> tuple[SearchResult, int, int]:
         """Spec v7 4.2: with ``think_head``, a quick look reads ``think_gain`` and scales the main budget."""
         tp = self._think_policy
-        if tp is None:
+        team_min_clock = min(int(obs.clocks_ms[s]) for s in team_seats(self.team))
+        if tp is None or (self.serial and self.clock_k is not None and 0 < team_min_clock < 3000):
             out = super()._search(seat, obs, budget, opts)
             if self.record:
                 self._record_search(seat, obs, out[0])

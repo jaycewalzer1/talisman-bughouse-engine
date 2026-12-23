@@ -175,6 +175,7 @@ class Simulator:
         self._sit_search_until: dict[str, int] = {s: 0 for s in SEATS}  # search behind a wait decision
         self._last_move_ms: dict[str, int] = {b: 0 for b in BOARDS}  # when the last move landed on each board
         self._pass_since: dict[str, int | None] = {s: None for s in SEATS}  # sitting (not thinking) since
+        self._zero_time_wakes: dict[str, tuple[int, int]] = {s: (-1, 0) for s in SEATS}
         self._sitoff_gen = 0
         self._ran = False
 
@@ -283,7 +284,21 @@ class Simulator:
 
     def _wake(self, seat: str) -> None:
         if self._status[seat] == _WAITING:
-            self._start_turn(seat)
+            ts, count = self._zero_time_wakes[seat]
+            if ts == self.now:
+                count += 1
+            else:
+                ts, count = self.now, 1
+            self._zero_time_wakes[seat] = (ts, count)
+            wake_at = max(self.now, self._sit_search_until[seat])
+            if count > 4 and wake_at <= self.now:
+                wake_at = self.now + 1
+            if wake_at <= self.now:
+                self._start_turn(seat)
+            else:
+                self._gen[seat] += 1
+                self._status[seat] = _PENDING
+                self._push(wake_at, _DECIDE, seat, self._gen[seat])
 
     def _wake_all_waiting(self) -> None:
         for s in SEATS:

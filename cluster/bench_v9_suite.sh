@@ -41,9 +41,9 @@ submit_stock_row() {
   case "$model" in /*) abs_model="$model" ;; *) abs_model="$PWD/$model" ;; esac
   local ckw
   if [ "$mode" = equal ]; then
-    ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=110); print(json.dumps(d))' "$base_json" "$abs_model")
+    ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=110, wait_head=True, smart_pruning_permille=int(sys.argv[3]), variance_scaled_cpuct=True, variance_cpuct_scale_permille=850, enhanced_checks_permille=100, enhanced_checks_first_visit=True); print(json.dumps(d))' "$base_json" "$abs_model" "$SMART_PRUNING")
   else
-    ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=160, think_head=True, wait_head=True, smart_pruning_permille=int(sys.argv[3])); print(json.dumps(d))' "$base_json" "$abs_model" "$SMART_PRUNING")
+    ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=160, think_head=True, wait_head=True, smart_pruning_permille=int(sys.argv[3]), variance_scaled_cpuct=True, variance_cpuct_scale_permille=850, enhanced_checks_permille=100, enhanced_checks_first_visit=True); print(json.dumps(d))' "$base_json" "$abs_model" "$SMART_PRUNING")
   fi
   for k in $(seq "$parts"); do
     local dir="$OUT_ROOT/$tag/part$k"
@@ -72,9 +72,9 @@ submit_fairy_row() {
   case "$model" in /*) abs_model="$model" ;; *) abs_model="$PWD/$model" ;; esac
   local ckw okw
   if [ "$mode" = equal ]; then
-    ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=110); print(json.dumps(d))' "$REAL_BASE" "$abs_model")
+    ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=110, wait_head=True, smart_pruning_permille=int(sys.argv[3]), variance_scaled_cpuct=True, variance_cpuct_scale_permille=850, enhanced_checks_permille=100, enhanced_checks_first_visit=True); print(json.dumps(d))' "$REAL_BASE" "$abs_model" "$SMART_PRUNING")
   else
-    ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=160, think_head=True, wait_head=True, smart_pruning_permille=int(sys.argv[3])); print(json.dumps(d))' "$REAL_BASE" "$abs_model" "$SMART_PRUNING")
+    ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=160, think_head=True, wait_head=True, smart_pruning_permille=int(sys.argv[3]), variance_scaled_cpuct=True, variance_cpuct_scale_permille=850, enhanced_checks_permille=100, enhanced_checks_first_visit=True); print(json.dumps(d))' "$REAL_BASE" "$abs_model" "$SMART_PRUNING")
   fi
   if [ "$nnue" = 1 ]; then
     okw=$($PY -c 'import json,sys; print(json.dumps({"pace_k":110,"threads":2,"base_ms":int(sys.argv[1]),"eval_file":"auto","use_nnue":True}))' "$BASE_MS")
@@ -88,7 +88,7 @@ submit_fairy_row() {
                 BASE_MS="$BASE_MS" PAIRS=$((pairs / parts)) SEED=$((SEED_BASE + k))
                 POOL=arena/pools/wave2_fairy.json SETUP=pool OPENINGS=bughouse RULES=real MEASURE=1 MEASURE_NODES=800
                 "WARM_KINDS=wave2" "WARM_MODELS=$abs_model" MEASURE_WARM_MS=3000 MEASURE_REPEATS=10
-                WORKERS=1 MEASURE_UNDER_FAIRY=2 FAIRY_RESERVED_THREADS=2
+                WORKERS=1
                 "ARENA_PACE_TELEMETRY=$PWD/$dir/pace_telemetry.jsonl")
     if [ "$DRY_RUN" = 1 ]; then
       printf 'DRY_RUN'; printf ' %q' "${vars[@]}" sbatch --parsable ${dep_fairy[@]+"${dep_fairy[@]}"} \
@@ -110,8 +110,8 @@ submit_h2h_row() {
   case "$cand_model" in /*) abs_cand="$cand_model" ;; *) abs_cand="$PWD/$cand_model" ;; esac
   case "$ctrl_model" in /*) abs_ctrl="$ctrl_model" ;; *) abs_ctrl="$PWD/$ctrl_model" ;; esac
   local ckw okw
-  ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=110); print(json.dumps(d))' "$REAL_BASE" "$abs_cand")
-  okw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=110); print(json.dumps(d))' "$REAL_BASE" "$abs_ctrl")
+  ckw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=110, wait_head=True, smart_pruning_permille=int(sys.argv[3]), variance_scaled_cpuct=True, variance_cpuct_scale_permille=850, enhanced_checks_permille=100, enhanced_checks_first_visit=True); print(json.dumps(d))' "$REAL_BASE" "$abs_cand" "$SMART_PRUNING")
+  okw=$($PY -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(model=sys.argv[2], clock_k=110, wait_head=True, smart_pruning_permille=int(sys.argv[3]), variance_scaled_cpuct=True, variance_cpuct_scale_permille=850, enhanced_checks_permille=100, enhanced_checks_first_visit=True); print(json.dumps(d))' "$REAL_BASE" "$abs_ctrl" "$SMART_PRUNING")
   for k in $(seq "$parts"); do
     local dir="$OUT_ROOT/$tag/part$k"
     [ "$DRY_RUN" = 1 ] || mkdir -p "$dir"
