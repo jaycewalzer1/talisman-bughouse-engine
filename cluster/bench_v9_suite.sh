@@ -149,16 +149,12 @@ fi
 if [ "$STAGE" = after ]; then
   P1_MODEL="${P1_MODEL:-runs/full/v9_p1/models/twin-s-clock-w2w.onnx}"
   P2_MODEL="${P2_MODEL:-runs/full/v9_p2/models/twin-s-clock-w2w.onnx}"
-  echo "=== Submitting AFTER benchmark suite (P1=$P1_MODEL, P2=$P2_MODEL, out=$OUT_ROOT/after_*) ==="
-  submit_stock_row "after_p1/stock_equal_120s"        "$P1_MODEL" equal 200 4 "$REAL_BASE"
-  submit_stock_row "after_p1/stock_real_120s"         "$P1_MODEL" free  200 4 "$REAL_BASE"
-  submit_fairy_row "after_p1/fairy_nnue_real_120s"    "$P1_MODEL" free  1 100 5
-  submit_stock_row "after_p2/stock_equal_120s"        "$P2_MODEL" equal 200 4 "$REAL_BASE"
-  submit_stock_row "after_p2/stock_real_120s"         "$P2_MODEL" free  200 4 "$REAL_BASE"
-  submit_fairy_row "after_p2/fairy_nnue_equal_120s"   "$P2_MODEL" equal 1 100 5
-  submit_fairy_row "after_p2/fairy_nnue_real_120s"    "$P2_MODEL" free  1 100 5
+  echo "=== Submitting AFTER 100% Equal-Pace benchmark suite (P1=$P1_MODEL, P2=$P2_MODEL, out=$OUT_ROOT/after_*) ==="
+  submit_stock_row "after_p1/stock_equal_120s"         "$P1_MODEL" equal 200 4 "$REAL_BASE"
+  submit_stock_row "after_p2/stock_equal_120s"         "$P2_MODEL" equal 200 4 "$REAL_BASE"
+  submit_fairy_row "after_p2/fairy_nnue_equal_120s"    "$P2_MODEL" equal 1 100 5
   submit_fairy_row "after_p2/fairy_classic_equal_120s" "$P2_MODEL" equal 0 100 5
-  submit_h2h_row   "after_h2h/p2_vs_p1_equal_120s"    "$P2_MODEL" "$P1_MODEL" 100 2
+  submit_h2h_row   "after_h2h/p2_vs_p1_equal_120s"     "$P2_MODEL" "$P1_MODEL" 100 2
   if [ "$DRY_RUN" != 1 ] && [ "${#SUBMITTED_IDS[@]}" -gt 0 ]; then
     printf '%s\n' "${SUBMITTED_IDS[@]}" > "$OUT_ROOT/after_jobs.txt"
     after_dep="afterany:$(IFS=:; echo "${SUBMITTED_IDS[*]}")"

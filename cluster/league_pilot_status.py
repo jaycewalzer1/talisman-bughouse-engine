@@ -348,7 +348,8 @@ def provisional_decision(cand: str, inc: str, flags: list | None = None) -> dict
     if not os.path.exists(py):
         return None
     try:
-        r = subprocess.run([py, "-m", "hivemind.gate2", "decide", cand, inc, *(flags or [])], cwd=W2,
+        extra_arms = ["--arms", "equal"] if not os.path.exists(os.path.join(cand, "free")) and os.path.exists(os.path.join(os.path.dirname(os.path.dirname(cand)), "arms.txt")) else []
+        r = subprocess.run([py, "-m", "hivemind.gate2", "decide", cand, inc, *extra_arms, *(flags or [])], cwd=W2,
                            capture_output=True, text=True, timeout=60)
         return json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
