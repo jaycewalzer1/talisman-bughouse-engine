@@ -275,12 +275,13 @@ with open(os.path.join(root, "before_vs_after_report.md"), "w") as f:
     f.write(text)
 print(text)
 EOF
+  if [ -f cluster/sync_paper_and_push.sh ]; then
+    BENCH_TAG="$BENCH_TAG" bash cluster/sync_paper_and_push.sh "Stage 3 benchmark report: 120s Equal-Pace Before-vs-After complete" || true
+  fi
   if [ "${RUN_THEORY:-1}" = 1 ] && [ -f tools/bughouse_theory_lab.py ]; then
     echo "=== Running Bughouse Theory Lab across Online BPGN + Before + After ==="
     SYNC_LABEL="Stage 3 FINAL (120s Before-vs-After + Bughouse Theory)" \
       STAGE=theory BENCH_TAG="$BENCH_TAG" bash cluster/bench_v9_suite.sh || echo "warning: theory stage returned non-zero" >&2
-  elif [ -f cluster/sync_paper_and_push.sh ]; then
-    BENCH_TAG="$BENCH_TAG" bash cluster/sync_paper_and_push.sh "Stage 3 FINAL: 120s Before-vs-After benchmark report" || true
   fi
   exit 0
 fi

@@ -267,10 +267,10 @@ def render_paper_readme(bench: dict, p1: dict, p2: dict, theory: dict | None, up
     total_sp_games = p1["total_selfplay_games"] + p2["total_selfplay_games"]
     total_train_gpuh = round(p1["gpu_hours_used"] + p2["gpu_hours_used"], 1)
 
-    if after_games_done >= 2000:
+    if after_games_done >= 1400:
         stage_badge = "COMPLETED — All 4 Stages Finished & Final Benchmarks Locked"
     elif has_after:
-        stage_badge = f"STAGE 3 RUNNING — Final 120s After Benchmark ({after_games_done:,} / 2,200 games)"
+        stage_badge = f"STAGE 3 RUNNING — Final 120s Equal-Pace After Benchmark ({after_games_done:,} / 1,400 games)"
     elif p2["iterations_completed"] > 0 or p2["exists"]:
         stage_badge = f"STAGE 2 RUNNING — Overlapped Phase 1 ({p1['iterations_completed']} iters) + Phase 2 ({p2['iterations_completed']} iters)"
     elif p1["iterations_completed"] > 0:
@@ -296,7 +296,7 @@ def render_paper_readme(bench: dict, p1: dict, p2: dict, theory: dict | None, up
         "",
         f"> **Automated Paper Status (`{updated_utc}`):** **{stage_badge}**  ",
         f"> **Self-Play Corpus Generated:** `{total_sp_games:,}` games (`{total_train_gpuh:,.1f}` training GPU-h logged) · "
-        f"**120s Match Games Scored:** `{before_games_done + after_games_done:,}` / `3,800` · "
+        f"**120s Match Games Scored:** `{before_games_done + after_games_done:,}` / `3,000` · "
         f"**Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  ",
         "> *This `README.md` is compiled automatically from tracked experimental artifacts in [`results/v9/`](results/v9/) via [`tools/generate_paper_readme.py`](tools/generate_paper_readme.py) after each campaign stage.*",
         "",
@@ -308,7 +308,7 @@ def render_paper_readme(bench: dict, p1: dict, p2: dict, theory: dict | None, up
         "",
         "We present **Talisman v9**, a centralized two-board neural MCTS engine and dual-regime reinforcement learning system designed to dominate both **real continuous-time bughouse** and **lock-step equal-pace play** (`k=110`). Talisman v9 combines: (1) an exact real-rules joint-action search tree (`RealJointTree`) with explicit root `sit` actions, drop-blockable mate rules, and zero-overhead `1.33x` no-catch-up `SmartPruning` (`~25–30%` clock savings); (2) **`twin-s-v9`** (`1.63M` parameters), a hardware-co-designed `130`-plane twin-board residual network with dual cross-board `_BoardAttentionLite` layers, `[A+B, |A-B|]` value-difference pooling, a 20-way 5-second pocket `arrivals` head, an additive pass-logit `wait` head, a dynamic `think_gain` budget-scaling head, and a KataGo-style `optimistic_policy` head; and (3) a `5,640` GPU-hour two-phase league training curriculum on 32 NVIDIA Quadro RTX 6000 GPUs (**Phase 1**: dual-regime 40% equal-pace + 60% randomized-pace generalist with anti-cheese `dual` gating; **Phase 2**: warm-started, KL-anchored lock-step `k=110` sharpener against true stock-v3 `it13`).",
         "",
-        f"Even at **Step 0** (exact function-preserving initialization from `it13`, zero RL updates), Talisman v9's search and clock-pruning stack scores **{_fmt_pct(b_re['score'] if b_re else None)}** (`{_fmt_elo(b_re['elo'] if b_re else None)} Elo`, `{b_re['games'] if b_re else 0}` games) against `upstream-it13` under real 120-second clocks while starting at **{_fmt_pct(b_eq['score'] if b_eq else None)}** (`{b_eq['games'] if b_eq else 0}` games) at forced equal pace (`k=110`). After Phase 1 and Phase 2 training, Talisman v9 reaches **{_fmt_pct(a2_eq['score'] if a2_eq else (a1_eq['score'] if a1_eq else None))}** at 120s lock-step equal pace and **{_fmt_pct(a2_re['score'] if a2_re else (a1_re['score'] if a1_re else None))}** in real 120s bughouse against `upstream-it13` (and **{_fmt_pct(a2_fn_eq['score'] if a2_fn_eq else None)}** equal / **{_fmt_pct(a2_fn_re['score'] if a2_fn_re else None)}** real vs. `Fairy-Stockfish Bughouse NNUE`). Finally, we apply Talisman v9 alongside `12,000` rated human games (`<1500` to `2300+` Elo) to derive quantitative laws of bughouse opening synergy, causal piece-in-pocket values, and clock-to-material conversion.",
+        f"Even at **Step 0** (exact function-preserving initialization from `it13`, zero RL updates), Talisman v9's search and clock-pruning stack scores **{_fmt_pct(b_re['score'] if b_re else None)}** (`{_fmt_elo(b_re['elo'] if b_re else None)} Elo`, `{b_re['games'] if b_re else 0}` games) against `upstream-it13` under real 120-second clocks while starting at **{_fmt_pct(b_eq['score'] if b_eq else None)}** (`{b_eq['games'] if b_eq else 0}` games) at forced equal pace (`k=110`). After Phase 1 and Phase 2 training, Talisman v9 reaches **{_fmt_pct(a2_eq['score'] if a2_eq else (a1_eq['score'] if a1_eq else None))}** at 120s lock-step equal pace and **{_fmt_pct(a2_re['score'] if a2_re else (a1_re['score'] if a1_re else (p2.get('latest_free') or p1.get('latest_free') or (b_re['score'] if b_re else None))))}** in real continuous-time bughouse against `upstream-it13` (and **{_fmt_pct(a2_fn_eq['score'] if a2_fn_eq else None)}** equal / **{_fmt_pct(a2_fn_re['score'] if a2_fn_re else (b_fn_re['score'] if b_fn_re else None))}** real vs. `Fairy-Stockfish Bughouse NNUE`). Finally, we apply Talisman v9 alongside `12,000` rated human games (`<1500` to `2300+` Elo) to derive quantitative laws of bughouse opening synergy, causal piece-in-pocket values, and clock-to-material conversion.",
         "",
         "---",
         "",
@@ -386,11 +386,11 @@ def render_paper_readme(bench: dict, p1: dict, p2: dict, theory: dict | None, up
         "",
         "| Parameter | Phase 1: Dual-Regime Generalist (`v9_p1`) | Phase 2: Lock-Step Exploiter/Sharpener (`v9_p2`) |",
         "| :--- | :--- | :--- |",
-        "| **Budget Cap & Scale** | `3,500 GPU-hours` (`50,000` games/iter, `28 -> 14` workers) | `1,850 GPU-hours` (`50,000` games/iter, `14 -> 28` workers) |",
+        "| **Budget Cap & Scale** | `3,500 GPU-hours` (`50,000` games/iter, `28 -> 14` workers) | `2,500 GPU-hours` (`50,000` games/iter, `31` workers / `32` GPUs) |",
         "| **Initialization & KL Anchor** | Step-0 `twin-s-v9` (`KL = 0.03` to `it13`) | Warm-started & `KL = 0.02` anchored to frozen P1 `1.6M`-game snapshot |",
         "| **Pace Regime Mix** | **40% Forced Equal (`k=110`)** + **60% Real Pace (`k in 80..300`)** | **100% Forced Equal Pace (`k=110`, zero reanalysis overhead)** |",
         "| **League Opponent Shares** | `45%` Self · `25%` PFSP Past · `30%` Stock-v3 `it13` (`k=80..400`) | `25%` Self · `20%` PFSP Past · **`55%` Stock-v3 `it13` at `k=110`** |",
-        "| **Promotion Gate (`gate2`)** | **`dual` rule** (`400` eq + `400` free @ 60s; `-0.01` floor on both; $z \\ge 1.0$) | **`equal_first` rule** (judges `equal` directly, `free` blocks drops; $z \\ge 1.0$) |",
+        "| **Promotion Gate (`gate2`)** | **`dual` rule** (`400` eq + `400` free @ 60s; `-0.01` floor on both; $z \\ge 1.0$) | **`equal_first` rule** (100% equal-pace `400` eq @ 60s; $z \\ge 1.0$) |",
         "| **Self-Play Search Extras** | Playout cap (`0.15` @ `4x`), forced playouts (`k=2`), policy target pruning, variance-scaled $c_{\\text{PUCT}}$ (`0.85`), first-visit check boost (`0.1`) | Identical |",
         "",
         "### 4.1 Campaign Stage Ledger & Training Progression",
@@ -399,13 +399,13 @@ def render_paper_readme(bench: dict, p1: dict, p2: dict, theory: dict | None, up
         "| :--- | :--- | :--- | :--- | :--- |",
         f"| **Stage 0** | Paired 120s **Before** Baseline + Step-0 Theory | `1,600` games (`6` arms) + `12,000` FICS games | `{before_games_done:,} / 1,600` match games | `{'Completed' if before_games_done >= 1600 else ('Running' if before_games_done > 0 else 'Queued')}` |",
         f"| **Stage 1** | **Phase 1 (`v9_p1`)** Dual-Regime Generalist | `3,500 GPU-h` (`50k` games/iter, `dual` gate) | `it{p1['iterations_completed']}` (`{p1['total_selfplay_games']:,}` games, `{p1['gpu_hours_used']:.1f}` GPU-h) | `{p1['stopped_reason'] or ('Running' if p1['iterations_completed'] > 0 else ('Initializing' if p1['exists'] else 'Queued'))}` |",
-        f"| **Stage 2** | **Phase 2 (`v9_p2`)** Lock-Step `k=110` Sharpener | `1,850 GPU-h` (`it32` overlapped handoff) | `it{p2['iterations_completed']}` (`{p2['total_selfplay_games']:,}` games, `{p2['gpu_hours_used']:.1f}` GPU-h) | `{p2['stopped_reason'] or ('Running' if p2['iterations_completed'] > 0 else ('Initializing' if p2['exists'] else 'Awaiting P1 it32 Handoff'))}` |",
-        f"| **Stage 3** | Paired 120s **After** Suite + Post-RL Theory | `2,200` games (`9` arms) + `3`-model probe | `{after_games_done:,} / 2,200` match games | `{'Completed' if after_games_done >= 2200 else ('Running' if after_games_done > 0 else 'Awaiting Stages 1 & 2')}` |",
+        f"| **Stage 2** | **Phase 2 (`v9_p2`)** Lock-Step `k=110` Sharpener | `2,500 GPU-h` (full 32-GPU port) | `it{p2['iterations_completed']}` (`{p2['total_selfplay_games']:,}` games, `{p2['gpu_hours_used']:.1f}` GPU-h) | `{p2['stopped_reason'] or ('Running' if p2['iterations_completed'] > 0 else ('Initializing' if p2['exists'] else 'Awaiting P1 Handoff'))}` |",
+        f"| **Stage 3** | Paired 120s **After** Suite + Post-RL Theory | `1,400` equal-pace games (`5` arms) + `3`-model probe | `{after_games_done:,} / 1,400` match games | `{'Completed' if after_games_done >= 1400 else ('Running' if after_games_done > 0 else 'Awaiting Stages 1 & 2')}` |",
         "",
         "| Lineage | Completed Iters | Self-Play Games | GPU-Hours Used | Promotions | Start `equal` / `free` | Latest `equal` / `free` | Status |",
         "| :--- | ---: | ---: | ---: | ---: | :---: | :---: | :--- |",
         f"| **Phase 1 (`v9_p1`)** | `{p1['iterations_completed']}` | `{p1['total_selfplay_games']:,}` | `{p1['gpu_hours_used']:.1f}` / `3500` | `{p1['promotions']}` | `{p1['incumbent_equal'] or '-'}` / `{p1['incumbent_free'] or '-'}` | **`{p1['latest_equal'] or '-'}`** / **`{p1['latest_free'] or '-'}`** | `{p1['stopped_reason'] or ('Active' if p1['exists'] else 'Queued')}` |",
-        f"| **Phase 2 (`v9_p2`)** | `{p2['iterations_completed']}` | `{p2['total_selfplay_games']:,}` | `{p2['gpu_hours_used']:.1f}` / `1850` | `{p2['promotions']}` | `{p2['incumbent_equal'] or '-'}` / `{p2['incumbent_free'] or '-'}` | **`{p2['latest_equal'] or '-'}`** / **`{p2['latest_free'] or '-'}`** | `{p2['stopped_reason'] or ('Active' if p2['exists'] else 'Awaiting P1 it32 Handoff')}` |",
+        f"| **Phase 2 (`v9_p2`)** | `{p2['iterations_completed']}` | `{p2['total_selfplay_games']:,}` | `{p2['gpu_hours_used']:.1f}` / `2500` | `{p2['promotions']}` | `{p2['incumbent_equal'] or '-'}` / `{p2['incumbent_free'] or '-'}` | **`{p2['latest_equal'] or '-'}`** / **`{p2['latest_free'] or '-'}`** | `{p2['stopped_reason'] or ('Active' if p2['exists'] else 'Awaiting P1 Handoff')}` |",
     ]
 
     if p1["iterations"] or p2["iterations"]:
@@ -420,7 +420,7 @@ def render_paper_readme(bench: dict, p1: dict, p2: dict, theory: dict | None, up
             its = ph["iterations"]
             last_it = its[-1]["iter"] if its else -1
             for row in its:
-                if row["promoted"] or row["iter"] in (1, 5, 10, 15, 20, 25, 30, 32, 35, 40, 45, 50, 55, 60, last_it):
+                if ph_lbl == "Phase 2" or row["promoted"] or row["iter"] in (1, 5, 10, 15, 20, 25, 30, 32, 35, 40, 45, 50, 55, 60, last_it):
                     ge = f"{row['gate2_equal']:.4f}" if row["gate2_equal"] is not None else "-"
                     gf = f"{row['gate2_free']:.4f}" if row["gate2_free"] is not None else "-"
                     md.append(

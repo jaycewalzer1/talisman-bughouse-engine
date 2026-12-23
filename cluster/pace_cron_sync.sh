@@ -1,10 +1,9 @@
 #!/bin/bash
-# Periodic login-node watcher (run via crontab every 15 min on PACE login node) that:
-#   1. Detects newly completed campaign stages & milestone iterations (Stage 0 Before, Phase 1
-#      milestones & completion, Phase 1->2 overlapped handoff, Phase 2 milestones & completion,
-#      Stage 3 After launch, and Stage 3 FINAL After + Theory completion).
-#   2. Regenerates README.md + results/v9/* and commits + pushes to GitHub at each milestone.
-#   3. Immediately pushes any local `paper(auto):` commits recorded on offline Slurm compute nodes.
+# Periodic watcher (polled every 15 min by v9_git_sync on PACE) that:
+#   1. Detects newly completed campaign stages, EVERY RL iteration, 120s anchor reads,
+#      Phase 2 completion, Stage 3 After launch, and Stage 3 FINAL After + Theory completion.
+#   2. Regenerates README.md + results/v9/* and commits + pushes to GitHub at each interval.
+#   3. Immediately pushes any local `paper(auto):` commits recorded on compute nodes.
 set -euo pipefail
 
 export PATH="/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
@@ -31,18 +30,19 @@ count_done_iters() {
 }
 
 jobs_still_queued() {
-  local jfile="$1"
+  local jfile="$1" out ids
   [ -s "$jfile" ] || return 1
   command -v squeue >/dev/null 2>&1 || return 1
-  local ids
   ids=$(paste -sd, "$jfile")
-  [ -n "$(squeue -h -j "$ids" 2>/dev/null)" ]
+  # Treat transient squeue failure (non-zero exit) as still queued so we never fire completion early.
+  out=$(squeue -h -j "$ids" 2>/dev/null) || return 0
+  [ -n "$out" ]
 }
 
 TRIGGER_MSG=""
 TRIGGER_KEY=""
 
-# 1. Stage 0 Before benchmark finished (either theory JSON written or all 25 before_jobs drained)
+# 1. Stage 0 Before benchmark finished
 if ! seen "stage0_before_done"; then
   if [ -f "runs/bench_${BENCH_TAG}/bughouse_theory_playbook.json" ] || \
      { [ -s "runs/bench_${BENCH_TAG}/before_jobs.txt" ] && ! jobs_still_queued "runs/bench_${BENCH_TAG}/before_jobs.txt"; }; then
@@ -70,15 +70,25 @@ if [ -f "runs/campaign_${BENCH_TAG}/p2_launched.done" ] && ! seen "stage1_to_2_h
   TRIGGER_MSG="Stage 1->2 overlapped handoff: Phase 2 (${P2_RUN}) launched from Phase 1 snapshot"
 fi
 
-# 4. Stage 2 (Phase 2) iteration milestones & completion
+# 4. Stage 2 (Phase 2) EVERY completed iteration, 120s anchor reads, & completion
 p2_it=$(count_done_iters "$P2_RUN")
-for m in 1 5 10 15 20 25 30 37; do
-  if [ "$p2_it" -ge "$m" ] && ! seen "p2_it_${m}"; then
-    TRIGGER_KEY="p2_it_${m}"
-    TRIGGER_MSG="Stage 2 milestone: Phase 2 (${P2_RUN}) reached it${p2_it} (lock-step sharpener)"
-  fi
-done
-if [ -f "runs/full/${P2_RUN}/STOP_WORKERS" ] && ! seen "stage2_p2_stopped"; then
+if [ "$p2_it" -ge 1 ] && ! seen "p2_it_${p2_it}"; then
+  TRIGGER_KEY="p2_it_${p2_it}"
+  TRIGGER_MSG="Stage 2 progress: Phase 2 (${P2_RUN}) completed it${p2_it} ($((p2_it * 50000)) equal-pace games)"
+fi
+if [ -d "runs/full/${P2_RUN}/anchors" ]; then
+  for sfile in "runs/full/${P2_RUN}/anchors"/it*/upstream-it13/summary.json; do
+    [ -f "$sfile" ] || continue
+    ait=$(basename "$(dirname "$(dirname "$sfile")")")
+    if ! seen "p2_anchor_${ait}"; then
+      TRIGGER_KEY="p2_anchor_${ait}"
+      TRIGGER_MSG="Stage 2 120s anchor: Phase 2 (${P2_RUN}) ${ait} vs upstream-it13 complete"
+    fi
+  done
+fi
+p2_max=$(sed -n 's/.*  iters \([0-9]*\).*/\1/p' "runs/full/${P2_RUN}/launch_settings.txt" 2>/dev/null | head -1)
+p2_max="${p2_max:-35}"
+if { [ -f "runs/full/${P2_RUN}/STOP_WORKERS" ] || [ "$p2_it" -ge "$p2_max" ]; } && [ "$p2_it" -ge 1 ] && ! seen "stage2_p2_stopped"; then
   TRIGGER_KEY="stage2_p2_stopped"
   TRIGGER_MSG="Stage 2 complete: Phase 2 (${P2_RUN}) finished at it${p2_it}"
 fi
@@ -86,17 +96,18 @@ fi
 # 5. Stage 3 After Benchmark queued
 if [ -f "runs/campaign_${BENCH_TAG}/after_bench.done" ] && ! seen "stage3_after_queued"; then
   TRIGGER_KEY="stage3_after_queued"
-  TRIGGER_MSG="Stage 3 launched: Phase 1 & Phase 2 complete, 120s After benchmark suite running"
+  TRIGGER_MSG="Stage 3 launched: Phase 1 & Phase 2 complete, 120s Equal-Pace After benchmark suite running"
 fi
 
 # 6. Stage 3 FINAL After Benchmark + Theory completed
+# Require before_vs_after_report.json written by bv9_report AND confirm via healthy squeue that bv9_report has exited.
 if ! seen "stage3_final_done"; then
-  if [ -f "runs/bench_${BENCH_TAG}/before_vs_after_report.json" ] || \
-     { [ -s "runs/bench_${BENCH_TAG}/after_jobs.txt" ] && ! jobs_still_queued "runs/bench_${BENCH_TAG}/after_jobs.txt"; }; then
-    # Wait until bv9_report finishes if it is still running
-    if ! (command -v squeue >/dev/null 2>&1 && squeue -u "${USER:-$(id -un)}" -h -o '%j' 2>/dev/null | grep -qx 'bv9_report'); then
-      TRIGGER_KEY="stage3_final_done"
-      TRIGGER_MSG="Stage 3 FINAL: complete 120s Before-vs-After + Bughouse Theory research paper results"
+  if [ -f "runs/bench_${BENCH_TAG}/before_vs_after_report.json" ]; then
+    if qnames=$(squeue -u "${USER:-$(id -un)}" -h -o '%j' 2>/dev/null); then
+      if ! grep -qx 'bv9_report' <<<"$qnames"; then
+        TRIGGER_KEY="stage3_final_done"
+        TRIGGER_MSG="Stage 3 FINAL: complete 120s Before-vs-After + Bughouse Theory research paper results"
+      fi
     fi
   fi
 fi
@@ -109,7 +120,7 @@ if [ -n "$TRIGGER_KEY" ]; then
   exit 0
 fi
 
-# Even if no new milestone fired, push any unpushed local commits created on offline compute nodes
+# Even if no new milestone fired, push any unpushed local commits created on compute nodes
 ahead=$(git rev-list --count "origin/${BRANCH}..HEAD" 2>/dev/null || echo 0)
 if [ "$ahead" -gt 0 ]; then
   {
