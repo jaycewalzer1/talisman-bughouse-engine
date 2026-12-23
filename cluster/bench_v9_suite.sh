@@ -54,12 +54,12 @@ submit_stock_row() {
                 "WARM_KINDS=upstream wave2" "WARM_MODELS=$abs_model" MEASURE_WARM_MS=3000 MEASURE_REPEATS=10)
     if [ "$DRY_RUN" = 1 ]; then
       printf 'DRY_RUN'; printf ' %q' "${vars[@]}" sbatch --parsable ${dep_stock[@]+"${dep_stock[@]}"} \
-        -J "bv9_${tag}_p$k" -t 08:00:00 -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
+        -J "bv9_${tag}_p$k" -t 03:30:00 -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
       SUBMITTED_IDS+=("dry_${tag}_$k")
     else
       local id
       id=$(env "${vars[@]}" sbatch --parsable ${dep_stock[@]+"${dep_stock[@]}"} \
-             -J "bv9_${tag}_p$k" -t 08:00:00 -o "$dir/eval_%j.log" cluster/eval.sbatch)
+             -J "bv9_${tag}_p$k" -t 03:30:00 -o "$dir/eval_%j.log" cluster/eval.sbatch)
       SUBMITTED_IDS+=("$id")
       echo "bench $tag part$k: $id ($((2 * pairs / parts)) games @ $((BASE_MS / 1000))s)"
     fi
@@ -92,12 +92,12 @@ submit_fairy_row() {
                 "ARENA_PACE_TELEMETRY=$PWD/$dir/pace_telemetry.jsonl")
     if [ "$DRY_RUN" = 1 ]; then
       printf 'DRY_RUN'; printf ' %q' "${vars[@]}" sbatch --parsable ${dep_fairy[@]+"${dep_fairy[@]}"} \
-        -J "bv9_${tag}_p$k" -t 10:00:00 -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
+        -J "bv9_${tag}_p$k" -t 03:30:00 -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
       SUBMITTED_IDS+=("dry_${tag}_$k")
     else
       local id
       id=$(env "${vars[@]}" sbatch --parsable ${dep_fairy[@]+"${dep_fairy[@]}"} \
-             -J "bv9_${tag}_p$k" -t 10:00:00 -o "$dir/eval_%j.log" cluster/eval.sbatch)
+             -J "bv9_${tag}_p$k" -t 03:30:00 -o "$dir/eval_%j.log" cluster/eval.sbatch)
       SUBMITTED_IDS+=("$id")
       echo "bench $tag part$k: $id ($((2 * pairs / parts)) games @ $((BASE_MS / 1000))s)"
     fi
@@ -121,12 +121,12 @@ submit_h2h_row() {
                 "WARM_KINDS=wave2" "WARM_MODELS=$abs_cand $abs_ctrl" MEASURE_WARM_MS=3000 MEASURE_REPEATS=10)
     if [ "$DRY_RUN" = 1 ]; then
       printf 'DRY_RUN'; printf ' %q' "${vars[@]}" sbatch --parsable ${dep_stock[@]+"${dep_stock[@]}"} \
-        -J "bv9_${tag}_p$k" -t 08:00:00 -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
+        -J "bv9_${tag}_p$k" -t 03:30:00 -o "$dir/eval_%j.log" cluster/eval.sbatch; echo
       SUBMITTED_IDS+=("dry_${tag}_$k")
     else
       local id
       id=$(env "${vars[@]}" sbatch --parsable ${dep_stock[@]+"${dep_stock[@]}"} \
-             -J "bv9_${tag}_p$k" -t 08:00:00 -o "$dir/eval_%j.log" cluster/eval.sbatch)
+             -J "bv9_${tag}_p$k" -t 03:30:00 -o "$dir/eval_%j.log" cluster/eval.sbatch)
       SUBMITTED_IDS+=("$id")
       echo "bench $tag part$k: $id ($((2 * pairs / parts)) games @ $((BASE_MS / 1000))s)"
     fi
