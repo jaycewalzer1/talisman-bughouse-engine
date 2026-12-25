@@ -3,12 +3,12 @@
   "exists": true,
   "gpu_hours_used": 213.2,
   "stopped_reason": null,
-  "iterations_completed": 5,
-  "total_selfplay_games": 250000,
+  "iterations_completed": 6,
+  "total_selfplay_games": 300000,
   "promotions": 1,
   "incumbent_equal": 0.3912,
   "incumbent_free": 0.98,
-  "latest_equal": 0.4462,
+  "latest_equal": 0.4475,
   "latest_free": 0.9775,
   "iterations": [
     {
@@ -43,6 +43,13 @@
       "iter": 5,
       "games": 50000,
       "gate2_equal": 0.4462,
+      "gate2_free": null,
+      "promoted": false
+    },
+    {
+      "iter": 6,
+      "games": 50000,
+      "gate2_equal": 0.4475,
       "gate2_free": null,
       "promoted": false
     }
