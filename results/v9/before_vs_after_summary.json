@@ -91,105 +91,105 @@
       "elo": 190.8
     },
     "after_p1/stock_equal_120s": {
-      "games": 82,
+      "games": 400,
       "target_games": 400,
-      "pairs": 38,
+      "pairs": 200,
       "errors": 0,
-      "wins": 80,
-      "draws": 1,
-      "losses": 1,
-      "score": 0.9817,
+      "wins": 392,
+      "draws": 4,
+      "losses": 4,
+      "score": 0.985,
       "ci95": [
-        0.9517,
-        1.0
+        0.9742,
+        0.9958
       ],
-      "elo": 691.9
+      "elo": 726.9
     },
     "after_p2/stock_equal_120s": {
-      "games": 84,
+      "games": 400,
       "target_games": 400,
-      "pairs": 41,
+      "pairs": 200,
       "errors": 0,
-      "wins": 80,
-      "draws": 1,
-      "losses": 3,
-      "score": 0.9583,
+      "wins": 387,
+      "draws": 2,
+      "losses": 11,
+      "score": 0.97,
       "ci95": [
-        0.9157,
-        0.9989
+        0.9539,
+        0.9861
       ],
-      "elo": 544.7
+      "elo": 603.9
     },
     "after_p2/fairy_nnue_equal_120s": {
-      "games": 56,
+      "games": 200,
       "target_games": 200,
-      "pairs": 26,
+      "pairs": 100,
       "errors": 0,
-      "wins": 46,
-      "draws": 3,
-      "losses": 7,
-      "score": 0.8482,
+      "wins": 166,
+      "draws": 7,
+      "losses": 27,
+      "score": 0.8475,
       "ci95": [
-        0.735,
-        0.938
+        0.8019,
+        0.8931
       ],
-      "elo": 298.9
+      "elo": 297.9
     },
     "after_p2/fairy_classic_equal_120s": {
-      "games": 48,
+      "games": 200,
       "target_games": 200,
-      "pairs": 23,
+      "pairs": 100,
       "errors": 0,
-      "wins": 42,
-      "draws": 0,
-      "losses": 6,
-      "score": 0.875,
+      "wins": 179,
+      "draws": 6,
+      "losses": 15,
+      "score": 0.91,
       "ci95": [
-        0.7778,
-        0.9613
+        0.8741,
+        0.9459
       ],
-      "elo": 338.0
+      "elo": 401.9
     },
     "after_h2h/p2_vs_p1_equal_120s": {
-      "games": 16,
+      "games": 200,
       "target_games": 200,
-      "pairs": 7,
+      "pairs": 100,
       "errors": 0,
-      "wins": 10,
-      "draws": 0,
-      "losses": 6,
-      "score": 0.625,
+      "wins": 92,
+      "draws": 3,
+      "losses": 105,
+      "score": 0.4675,
       "ci95": [
-        0.4621,
-        0.8236
+        0.3936,
+        0.5414
       ],
-      "elo": 88.7
+      "elo": -22.6
     }
   },
   "comparisons": {
     "Phase 1 vs. Before (Stock Equal 120s)": {
-      "shared_pairs": 38,
-      "delta_score": 0.6053,
-      "se": 0.0608,
-      "delta_elo": 766.9
+      "shared_pairs": 200,
+      "delta_score": 0.5913,
+      "se": 0.0249,
+      "delta_elo": 801.9
     },
     "Phase 2 vs. Before (Stock Equal 120s)": {
-      "shared_pairs": 41,
-      "delta_score": 0.5854,
-      "se": 0.0542,
-      "delta_elo": 619.7
+      "shared_pairs": 200,
+      "delta_score": 0.5763,
+      "se": 0.0257,
+      "delta_elo": 678.9
     },
     "Phase 2 vs. Before (Fairy-NNUE Equal 120s)": {
-      "shared_pairs": 9,
-      "delta_score": 0.2222,
-      "se": 0.1137,
-      "delta_elo": 117.2
+      "shared_pairs": 11,
+      "delta_score": 0.1364,
+      "se": 0.1136,
+      "delta_elo": 116.2
     },
     "Phase 2 vs. Before (Fairy-Classic Equal 120s)": {
       "shared_pairs": 8,
       "delta_score": 0.1875,
       "se": 0.1315,
-      "delta_elo": 147.2
+      "delta_elo": 211.1
     }
   }
 }
