@@ -2,7 +2,7 @@
   "phase": "Phase 2 (v9_p2)",
   "exists": true,
   "gpu_hours_used": 213.2,
-  "stopped_reason": null,
+  "stopped_reason": "Stopped by user to run Stage 3 final benchmark at 2026-12-30T16:14:14-05:00",
   "iterations_completed": 21,
   "total_selfplay_games": 1050000,
   "promotions": 3,
