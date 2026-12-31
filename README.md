@@ -2,7 +2,7 @@
 
 **Jayce Walzer** · Georgia Institute of Technology (PACE Phoenix Cluster) · Repository: [`talisman-bughouse-engine`](https://github.com/jaycewalzer1/talisman-bughouse-engine)
 
-> **Automated Paper Status (`2026-12-30 23:57 UTC`):** **COMPLETED — All 4 Stages Finished & Final Benchmarks Locked**  
+> **Automated Paper Status (`2026-12-31 00:12 UTC`):** **COMPLETED — All 4 Stages Finished & Final Benchmarks Locked**  
 > **Self-Play Corpus Generated:** `2,500,000` games (`213.2` training GPU-h logged) · **120s Match Games Scored:** `2,463` / `3,000` · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
 > *This `README.md` is compiled automatically from tracked experimental artifacts in [`results/v9/`](results/v9/) via [`tools/generate_paper_readme.py`](tools/generate_paper_readme.py) after each campaign stage.*
 
@@ -246,26 +246,47 @@ Pairing **one `Solid/Feeder` board (`1.e4 e6` / `1.d4`) with one `Sharp/Open` bo
 | **`2100-2299`** | 220 | **49.1%** | 80.5% | **31.8%** | 1.8% | 3.2% |
 | **`2300+`** | 220 | **54.1%** | 79.1% | **42.9%** | 3.2% | 2.7% |
 
-#### Neural Probe: `after_phase1` (Causal In-Hand vs. On-Board Multiplier: **`1.3x`**)
+#### Neural Probe: `after_phase1` (Causal In-Hand vs. On-Board Multiplier: **`1.28x`**)
 
 | Piece | Chess | Folklore | Engine Pocket (Pawns) | Closed King | Exposed King | Pocket / Board Ratio |
 | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **P** | 1 | 1.0 | **1.0** | 1.0 | **1.0** | **2.1x** |
-| **N** | 3 | 2.0 | **2.35** | 2.01 | **2.35** | **0.98x** |
-| **B** | 3 | 2.0 | **2.05** | 1.68 | **2.05** | **0.94x** |
-| **R** | 5 | 2.0 | **2.69** | 2.21 | **2.69** | **1.58x** |
-| **Q** | 9 | 4.0 | **3.81** | 3.28 | **3.82** | **0.93x** |
+| **P** | 1 | 1.0 | **1.0** | 1.0 | **1.0** | **2.14x** |
+| **N** | 3 | 2.0 | **2.49** | 1.76 | **2.49** | **1.0x** |
+| **B** | 3 | 2.0 | **2.16** | 1.51 | **2.16** | **0.86x** |
+| **R** | 5 | 2.0 | **2.8** | 2.83 | **2.8** | **1.5x** |
+| **Q** | 9 | 4.0 | **4.4** | 4.1 | **4.4** | **0.91x** |
 
-- **Clock-to-Material Exchange Rate:** At `120s` remaining, **`5.2s` of diagonal clock lead = `1.0` Pocket Pawn** (`dV = +0.2562` per `+10s`); at `20s` remaining, **`5.2s` = `1.0` Pocket Pawn**.
+- **Clock-to-Material Exchange Rate:** At `120s` remaining, **`1.9s` of diagonal clock lead = `1.0` Pocket Pawn** (`dV = +0.2798` per `+10s`); at `20s` remaining, **`1.7s` = `1.0` Pocket Pawn**.
 
 | Human Elo Band | Moves | Engine Top-1% | Engine Top-3% | **Drop-Move Top-1%** | Missed Drop Tactic% | Premature Reflex Drop% |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **`<1500`** | 220 | **46.8%** | 76.8% | **35.0%** | 6.4% | 3.6% |
-| **`1500-1699`** | 220 | **46.8%** | 75.0% | **25.0%** | 5.0% | 3.2% |
-| **`1700-1899`** | 220 | **54.5%** | 80.5% | **43.6%** | 3.2% | 2.7% |
-| **`1900-2099`** | 220 | **45.0%** | 76.4% | **19.5%** | 5.0% | 3.2% |
-| **`2100-2299`** | 220 | **49.1%** | 80.5% | **31.8%** | 1.8% | 3.2% |
-| **`2300+`** | 220 | **54.1%** | 79.1% | **42.9%** | 3.2% | 2.7% |
+| **`<1500`** | 220 | **46.8%** | 75.9% | **32.5%** | 5.5% | 4.1% |
+| **`1500-1699`** | 220 | **48.2%** | 74.1% | **22.2%** | 3.6% | 2.7% |
+| **`1700-1899`** | 220 | **54.1%** | 80.5% | **46.2%** | 1.8% | 2.7% |
+| **`1900-2099`** | 220 | **46.8%** | 76.8% | **24.4%** | 3.6% | 2.3% |
+| **`2100-2299`** | 220 | **49.5%** | 78.6% | **29.5%** | 2.3% | 2.7% |
+| **`2300+`** | 220 | **54.5%** | 79.1% | **33.3%** | 2.3% | 3.6% |
+
+#### Neural Probe: `after_phase2` (Causal In-Hand vs. On-Board Multiplier: **`1.4x`**)
+
+| Piece | Chess | Folklore | Engine Pocket (Pawns) | Closed King | Exposed King | Pocket / Board Ratio |
+| :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **P** | 1 | 1.0 | **1.0** | 1.0 | **1.0** | **2.43x** |
+| **N** | 3 | 2.0 | **2.45** | 1.37 | **2.46** | **1.04x** |
+| **B** | 3 | 2.0 | **2.2** | 1.49 | **2.21** | **0.93x** |
+| **R** | 5 | 2.0 | **2.68** | 1.88 | **2.69** | **1.58x** |
+| **Q** | 9 | 4.0 | **4.41** | 2.71 | **4.43** | **1.04x** |
+
+- **Clock-to-Material Exchange Rate:** At `120s` remaining, **`1.7s` of diagonal clock lead = `1.0` Pocket Pawn** (`dV = +0.2843` per `+10s`); at `20s` remaining, **`1.7s` = `1.0` Pocket Pawn**.
+
+| Human Elo Band | Moves | Engine Top-1% | Engine Top-3% | **Drop-Move Top-1%** | Missed Drop Tactic% | Premature Reflex Drop% |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`<1500`** | 220 | **47.7%** | 75.9% | **27.5%** | 4.1% | 5.5% |
+| **`1500-1699`** | 220 | **44.5%** | 75.5% | **22.2%** | 8.2% | 3.6% |
+| **`1700-1899`** | 220 | **53.6%** | 77.7% | **46.2%** | 1.4% | 2.3% |
+| **`1900-2099`** | 220 | **48.6%** | 76.8% | **24.4%** | 2.7% | 3.2% |
+| **`2100-2299`** | 220 | **51.4%** | 79.5% | **40.9%** | 3.6% | 3.2% |
+| **`2300+`** | 220 | **54.5%** | 77.7% | **38.1%** | 3.2% | 2.7% |
 
 ### 6.4 Behavioral Dynamics Across 120s Engine Match Suites
 
@@ -277,6 +298,11 @@ Pairing **one `Solid/Feeder` board (`1.e4 e6` / `1.d4`) with one `Sharp/Open` bo
 | `before_fairy_nnue_equal_120s` | 25 | **0.74** | 32.6% | 31.7% | 5.96 | 7.45s | 36.0% | 8.0% |
 | `before_fairy_nnue_real_120s` | 18 | **0.8333** | 35.2% | 30.4% | 6.12 | 4.86s | 44.4% | 0.0% |
 | `before_fairy_classic_equal_120s` | 20 | **0.75** | 34.0% | 30.2% | 5.72 | 5.89s | 35.0% | 5.0% |
+| `after_p1_stock_equal_120s` | 400 | **0.985** | 37.8% | 24.9% | 3.49 | 4.59s | 73.2% | 0.0% |
+| `after_p2_stock_equal_120s` | 400 | **0.97** | 36.8% | 22.9% | 3.29 | 4.4s | 71.8% | 0.0% |
+| `after_p2_fairy_nnue_equal_120s` | 200 | **0.8475** | 33.6% | 32.2% | 6.63 | 6.93s | 37.0% | 4.5% |
+| `after_p2_fairy_classic_equal_120s` | 200 | **0.91** | 34.2% | 32.3% | 6.68 | 6.92s | 41.5% | 1.0% |
+| `after_h2h_p2_vs_p1_equal_120s` | 200 | **0.4675** | 33.3% | 32.6% | 4.48 | 4.59s | 27.0% | 23.0% |
 
 ---
 
