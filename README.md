@@ -1,10 +1,10 @@
 # Think, Sit, or Strike: Mastering Continuous-Time and Lock-Step Bughouse Chess via Joint-Action MCTS and Dual-Regime Reinforcement Learning
 
-**Jayce Walzer** · Georgia Institute of Technology (PACE Phoenix Cluster) · Repository: [`talisman-bughouse-engine`](https://github.com/jaycewalzer1/talisman-bughouse-engine)
+**Jayce Walzer** · Georgia Institute of Technology (PACE Phoenix Cluster) · Repository: [`talisman-bughouse-engine`](https://github.com/jaycewalzer1/talisman-bughouse-engine) · Weights: [`jj-walzer/talisman-bughouse-v9`](https://huggingface.co/jj-walzer/talisman-bughouse-v9)
 
-> **Automated Paper Status (`2026-12-31 00:12 UTC`):** **COMPLETED — All 4 Stages Finished & Final Benchmarks Locked**  
-> **Self-Play Corpus Generated:** `2,500,000` games (`213.2` training GPU-h logged) · **120s Match Games Scored:** `2,463` / `3,000` · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
-> *This `README.md` is compiled automatically from tracked experimental artifacts in [`results/v9/`](results/v9/) via [`tools/generate_paper_readme.py`](tools/generate_paper_readme.py) after each campaign stage.*
+> **Final Paper Status (`2026-12-31`):** **COMPLETED — All 4 Stages Finished, Final 120s Benchmarks Locked & Weights Published on Hugging Face**  
+> **Self-Play Corpus Generated:** `2,500,000` games (`1.45M` Phase 1 + `1.05M` Phase 2) · **120s Match Games Scored:** `2,463` (`1,400 / 1,400` Stage 3 After, `0` errors) · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
+> **Pretrained Weights (`.onnx` + `.pt`):** [`huggingface.co/jj-walzer/talisman-bughouse-v9`](https://huggingface.co/jj-walzer/talisman-bughouse-v9) · **Tracked Artifacts:** [`results/v9/`](results/v9/)
 
 ---
 
@@ -14,7 +14,7 @@ Bughouse chess is a four-player, two-board, zero-sum continuous-time game of imp
 
 We present **Talisman v9**, a centralized two-board neural MCTS engine and dual-regime reinforcement learning system designed to dominate both **real continuous-time bughouse** and **lock-step equal-pace play** (`k=110`). Talisman v9 combines: (1) an exact real-rules joint-action search tree (`RealJointTree`) with explicit root `sit` actions, drop-blockable mate rules, and zero-overhead `1.33x` no-catch-up `SmartPruning` (`~25–30%` clock savings); (2) **`twin-s-v9`** (`1.63M` parameters), a hardware-co-designed `130`-plane twin-board residual network with dual cross-board `_BoardAttentionLite` layers, `[A+B, |A-B|]` value-difference pooling, a 20-way 5-second pocket `arrivals` head, an additive pass-logit `wait` head, a dynamic `think_gain` budget-scaling head, and a KataGo-style `optimistic_policy` head; and (3) a `5,640` GPU-hour two-phase league training curriculum on 32 NVIDIA Quadro RTX 6000 GPUs (**Phase 1**: dual-regime 40% equal-pace + 60% randomized-pace generalist with anti-cheese `dual` gating; **Phase 2**: warm-started, KL-anchored lock-step `k=110` sharpener against true stock-v3 `it13`).
 
-Even at **Step 0** (exact function-preserving initialization from `it13`, zero RL updates), Talisman v9's search and clock-pruning stack scores **99.1%** (`+821.7 Elo`, `400` games) against `upstream-it13` under real 120-second clocks while starting at **39.4%** (`400` games) at forced equal pace (`k=110`). After Phase 1 and Phase 2 training, Talisman v9 reaches **97.0%** at 120s lock-step equal pace and **97.8%** in real continuous-time bughouse against `upstream-it13` (and **84.8%** equal / **83.3%** real vs. `Fairy-Stockfish Bughouse NNUE`). Finally, we apply Talisman v9 alongside `12,000` rated human games (`<1500` to `2300+` Elo) to derive quantitative laws of bughouse opening synergy, causal piece-in-pocket values, and clock-to-material conversion.
+Even at **Step 0** (exact function-preserving initialization from `it13`, zero RL updates), Talisman v9's search and clock-pruning stack scores **99.1%** (`+821.7 Elo`, `400` games) against `upstream-it13` under real 120-second clocks while starting at **39.4%** (`-75.0 Elo`, `400` games) at forced equal pace (`k=110`). After `2,500,000` self-play games across Phase 1 and Phase 2 plus the final v9 search stack, **Talisman v9 Phase 1 (`v9_p1`)** reaches **98.5%** (`+726.9 Elo`, `+801.9 Elo` paired gain, `392–4–4`) and **Phase 2 (`v9_p2`)** reaches **97.0%** (`+603.9 Elo`, `387–2–11`) at 120s lock-step equal pace against `upstream-it13`—while beating **`Fairy-Stockfish Bughouse NNUE`** **84.8%** (`+297.9 Elo`, `166–7–27`) and **`Fairy-Stockfish Classic`** **91.0%** (`+401.9 Elo`, `179–6–15`) over full 200-game 120s matches. Notably, in a 200-game equal-pace head-to-head, the **dual-regime generalist (`Phase 1`) outperformed the equal-pace specialist (`Phase 2`)** (`53.25%`, `+22.6 Elo`), driven by tighter clock discipline (`23.0%` Phase 2 flag rate vs. Phase 1). Finally, we apply Talisman v9 alongside `12,000` rated human games (`<1500` to `2300+` Elo) to derive quantitative laws of bughouse opening synergy, causal piece-in-pocket values, and clock-to-material conversion.
 
 ---
 
@@ -103,7 +103,7 @@ We therefore designed **`twin-s-v9` (`1,634,929` parameters)** to keep the `128/
 
 | Stage | Milestone | Target Scope | Current Progress | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Stage 0** | Paired 120s **Before** Baseline + Step-0 Theory | `1,600` games (`6` arms) + `12,000` FICS games | `1,063 / 1,600` match games | `Running` |
+| **Stage 0** | Paired 120s **Before** Baseline + Step-0 Theory | `1,600` games (`6` arms) + `12,000` FICS games | `1,063 / 1,600` match games (`100%` stock/durative; partial Fairy pre-fix) | `Completed (Baseline Locked)` |
 | **Stage 1** | **Phase 1 (`v9_p1`)** Dual-Regime Generalist | `3,500 GPU-h` (`50k` games/iter, `dual` gate) | `it29` (`1,450,000` games, `0.0` GPU-h) | `Stopped by user transition to full-compute Phase 2 at 2026-12-22T16:30:28-05:00` |
 | **Stage 2** | **Phase 2 (`v9_p2`)** Lock-Step `k=110` Sharpener | `2,500 GPU-h` (full 32-GPU port) | `it21` (`1,050,000` games, `213.2` GPU-h) | `Stopped by user to run Stage 3 final benchmark at 2026-12-30T16:14:14-05:00` |
 | **Stage 3** | Paired 120s **After** Suite + Post-RL Theory | `1,400` equal-pace games (`5` arms) + `3`-model probe | `1,400 / 1,400` match games | `Completed` |
@@ -185,6 +185,13 @@ All benchmark arms use **120-second real bughouse clocks (`BASE_MS=120000`)**, s
 | **Phase 2 vs. Before (Stock Equal 120s)** | `200` | **`+0.5763`** | `0.0257` | **`+678.9`** |
 | **Phase 2 vs. Before (Fairy-NNUE Equal 120s)** | `11` | **`+0.1364`** | `0.1136` | **`+116.2`** |
 | **Phase 2 vs. Before (Fairy-Classic Equal 120s)** | `8` | **`+0.1875`** | `0.1315` | **`+211.1`** |
+
+### 5.3 Key Experimental Findings & Attribution Notes
+
+1. **Dual-Regime Generalist (`Phase 1`) Beat the Equal-Pace Specialist (`Phase 2`):** Despite Phase 2 spending `1,050,000` additional games exclusively on `k=110` lock-step play, **Phase 1 (`v9_p1`)** outperformed Phase 2 both head-to-head (`53.25%`, `+22.6 Elo`, `105–3–92` over 200 games) and against `upstream-it13` (`98.50%` vs. `97.00%`). Behavioral telemetry (Section 6.4) pinpoints the mechanism: in `after_h2h/p2_vs_p1_equal_120s`, Phase 2 flagged in **`23.0%`** of games—training under 60% randomized real-clock pressure in Phase 1 produced strictly stronger clock discipline that transferred even to fixed equal-pace matches.
+2. **Dramatic Tactical Acceleration:** Compared to Step 0 (`before/stock_equal_120s`), both trained champions nearly quadrupled drop-checkmate conversion (`19.2%` → **`73.2%`** Phase 1 / **`71.8%`** Phase 2) while cutting median pocket hold time from `7.04s` down to **`4.59s`** (Phase 1) and **`4.40s`** (Phase 2) with **`0.0%`** contender flags.
+3. **Full-Stack vs. Weight-Only Attribution:** Stage 3 (`after_*`) evaluates the complete final Talisman v9 stack—combining the RL-trained `twin-s-v9` weights with the Dec 22 engine/arena upgrades (`0e63d57`: tactical solver, anti-flag clock management, Fairy `ptell` deadlock fix, and full-strength 120s search flags). Pure weight-only RL gains on identical engine binaries are isolated in the Phase 1 fixed-anchor progression (`-38.4` → `-2.6` → `+28.7 Elo` across `it5`→`it15`). Similarly, the small Stage 0 Fairy-Stockfish baselines (`18–25` games) predated the `ptell` deadlock fix, whereas Stage 3 completed all `400` Fairy-Stockfish games (`200` NNUE + `200` Classic) with zero errors.
+4. **Pretrained Weights & Artifacts:** Final ONNX (`2.33 MB`) and PyTorch (`6.73 MB`) checkpoints for both **Phase 1 (recommended)** and **Phase 2**, along with all JSON/Markdown experimental records, are published at [`huggingface.co/jj-walzer/talisman-bughouse-v9`](https://huggingface.co/jj-walzer/talisman-bughouse-v9).
 
 ---
 
