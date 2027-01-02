@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Programmatic 1080p60 MP4 renderer for Talisman v9 (`double queen sac`) using the
-authentic ~2006 ICC (Internet Chess Club / BlitzIn) background, red square-outline
-highlights, outside coordinates, vertical reserve strips, Win32 move list & clocks,
-obvious `OUR TEAM` vs `OPPONENT` docks, jagged 2006 eval graph, and synced chess SFX.
+"""Programmatic 1:1 Square (`1440x1440 @ 60fps`) MP4 renderer for Talisman v9 (`double queen sac`)
+optimized for X feeds, using the ~2006 ICC BlitzIn background, red square-outline highlights,
+outside coordinates, vertical reserve strips, Win32 move list & clocks, obvious `OUR TEAM` vs
+`OPPONENT` docks, jagged 2006 eval graph, and synced stereo AAC chess SFX.
 
 Outputs:
-  - media/talisman_v9_hook_1080p60.mp4  (1920x1080, 60fps, H.264 + 192kbps AAC SFX, +faststart)
-  - media/talisman_v9_frame0_thumb.png  (Frame 0 PNG check)
+  - media/double_queen_sac.mp4        (1440x1440, 60fps, H.264 + 192kbps AAC SFX, +faststart)
+  - media/double_queen_sac_frame0.png (Frame 0 PNG check)
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ import os
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 from PIL import Image, ImageDraw
 
@@ -23,24 +22,16 @@ from icc_blitzin_theme import (
     B1_X,
     B1_Y,
     B2_X,
-    BOARD_PX,
     BOT_BAR_Y0,
     BOT_BAR_Y1,
     COL_BG_PANEL,
     COL_BG_WHITE,
-    COL_ICC_BLUE,
     COL_ICC_RED_HL,
-    COL_OPP_TEAM,
     COL_OUR_TEAM,
-    COL_OUR_TINT,
-    COL_SQ_LIGHT,
-    COL_TARGET_GOLD,
     COL_TRANSFER_ORANGE,
     COL_TXT_BLACK,
     COL_TXT_DARK,
-    COL_TXT_MUTED,
-    MID_X0,
-    MID_X1,
+    H,
     POCK1_W,
     POCK1_X0,
     POCK2_W,
@@ -52,10 +43,10 @@ from icc_blitzin_theme import (
     U1_X1,
     U2_X1,
     W,
-    H,
     build_icc_piece_sprites,
     build_static_icc_base,
     draw_icc_clock,
+    draw_icc_console_status,
     draw_icc_eval_panel,
     draw_icc_red_highlight,
     draw_icc_vertical_pocket_column,
@@ -72,31 +63,26 @@ FPS = 60
 DURATION_S = 15.0
 TOTAL_FRAMES = int(FPS * DURATION_S)  # 900
 
-# ---------------------------------------------------------------------------
-# Exact Game States (`part4/p00095`, Plies 60..66)
-# Board 1 (Left)  = Arena B (flipped=True, Talisman = Black at bottom)
-# Board 2 (Right) = Arena A (flipped=False, Talisman = White at bottom)
-# ---------------------------------------------------------------------------
 FEN_B_S0 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n1q1q2/8/PPP2PPP/R4RK1"
-FEN_B_S1 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n1q4/8/PPP2qPP/R4RK1"   # 61. Qfxf2+
-FEN_B_S3 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n1q4/8/PPP2RPP/R5K1"     # 63. Rxf2
-FEN_B_S4 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n6/8/PPP2qPP/R5K1"       # 64. Qxf2+
-FEN_B_S5 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n6/8/PPP2KPP/R7"         # 65. Kxf2
+FEN_B_S1 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n1q4/8/PPP2qPP/R4RK1"
+FEN_B_S3 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n1q4/8/PPP2RPP/R5K1"
+FEN_B_S4 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n6/8/PPP2qPP/R5K1"
+FEN_B_S5 = "r1k4r/1bN1Bp1p/2n1pP1p/2N4Q/1n6/8/PPP2KPP/R7"
 
 FEN_A_S0 = "r1b1kb1r/pPp2pp1/2p4p/2NpPp2/3P1n1B/2N2p2/PPP2PPP/R2QK1R1"
-FEN_A_S2 = "r1b1k2r/pPp2pp1/2p4p/2bpPp2/3P1n1B/2N2p2/PPP2PPP/R2QK1R1"  # 62. Bxc5
-FEN_A_S6 = "r1bRk2r/pPp2pp1/2p4p/2bpPp2/3P1n1B/2N2p2/PPP2PPP/R2QK1R1"  # 66. R@d8#
+FEN_A_S2 = "r1b1k2r/pPp2pp1/2p4p/2bpPp2/3P1n1B/2N2p2/PPP2PPP/R2QK1R1"
+FEN_A_S6 = "r1bRk2r/pPp2pp1/2p4p/2bpPp2/3P1n1B/2N2p2/PPP2PPP/R2QK1R1"
 
 HANGING_B1 = ["f2", "a8", "h6", "f7", "c7", "a2", "b2", "c2"]
 HANGING_B2 = ["a8", "c8", "c5", "f3", "b7", "g2"]
 
-T_M1_START, T_M1_END = 1.55, 1.98     # B1: 61. Qfxf2+! (Queen Sac #1)
-T_M2_START, T_M2_END = 2.48, 2.90     # B2: 62. Bxc5    (14 hanging pieces + B2 SIT)
-T_M3_START, T_M3_END = 3.65, 4.05     # B1: 63. Rxf2    (eats Queen #1)
-T_M4_START, T_M4_END = 4.75, 5.18     # B1: 64. Qxf2+!! (Queen Sac #2, eats Rook!)
-T_ARC_START, T_ARC_LAND = 6.02, 7.55  # Captured Rook R arcs B1:f2 -> OUR B2 pocket!
-T_M5_START, T_M5_END = 6.20, 6.62     # B1: 65. Kxf2    (eats Queen #2)
-T_M6_START, T_M6_END = 9.65, 10.12    # B2: 66. R@d8#   (checkmate!)
+T_M1_START, T_M1_END = 1.55, 1.98
+T_M2_START, T_M2_END = 2.48, 2.90
+T_M3_START, T_M3_END = 3.65, 4.05
+T_M4_START, T_M4_END = 4.75, 5.18
+T_ARC_START, T_ARC_LAND = 6.02, 7.55
+T_M5_START, T_M5_END = 6.20, 6.62
+T_M6_START, T_M6_END = 9.65, 10.12
 T_ENDCARD = 12.50
 
 GRAPH_POINTS = [
@@ -149,7 +135,6 @@ def quadratic_bezier(p0: tuple[float, float], p1: tuple[float, float],
 
 
 def state_at_time(t: float) -> dict:
-    # Board 1 (Left = Arena B, flipped=True)
     if t < T_M1_START:
         b1_map, b1_anim, b1_hl = parse_board_placement(FEN_B_S0), None, ("d4", "d4")
     elif t < T_M1_END:
@@ -181,7 +166,6 @@ def state_at_time(t: float) -> dict:
     else:
         b1_map, b1_anim, b1_hl = parse_board_placement(FEN_B_S5), None, ("g1", "f2")
 
-    # Board 2 (Right = Arena A, flipped=False)
     if t < T_M2_START:
         b2_map, b2_anim, b2_hl = parse_board_placement(FEN_A_S0), None, ("b7", "b7")
     elif t < T_M2_END:
@@ -198,7 +182,6 @@ def state_at_time(t: float) -> dict:
     else:
         b2_map, b2_anim, b2_hl = parse_board_placement(FEN_A_S6), None, ("d8", "d8")
 
-    # Pockets
     b1_our_pocket = ["n"] if t >= T_M2_END else []
     b1_opp_pocket = ["P", "P"]
 
@@ -251,16 +234,14 @@ def render_frame_at_time(
 ) -> Image.Image:
     st = state_at_time(t)
     frame = static_base.copy()
-    draw = ImageDraw.Draw(frame)
 
-    # 1. Tactical Target / Hanging Highlights + Exact ICC 3px Red Square Outlines
     hl_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     hd = ImageDraw.Draw(hl_layer)
 
     if t < T_M1_START:
         for q_sq in ("f4", "d4"):
             sx, sy = square_top_left(B1_X, B1_Y, q_sq, True)
-            hd.rectangle([sx, sy, sx + SQ - 1, sy + SQ - 1], fill=(255, 224, 90, 120))
+            hd.rectangle([sx, sy, sx + SQ - 1, sy + SQ - 1], fill=(255, 224, 90, 125))
             hd.rectangle([sx + 1, sy + 1, sx + SQ - 2, sy + SQ - 2], outline=(225, 110, 0, 255), width=4)
 
     if 2.10 <= t < 5.95:
@@ -284,31 +265,31 @@ def render_frame_at_time(
             for sq_nm in ({hl[0], hl[1]}):
                 draw_icc_red_highlight(draw, bx, B1_Y, sq_nm, flipped)
 
-    # 2. Authentic ICC BlitzIn Clocks & Tactical Status Pills
+    # Clocks & Tactical Status Badges
     b1_opp_c, b1_our_c, b2_opp_c, b2_our_c = st["clocks"]
     b2_sitting = T_M2_END <= t < T_ARC_LAND
 
-    draw_icc_clock(draw, fonts, U1_X1 - 132, TOP_BAR_Y0 + 4, U1_X1 - 4, TOP_BAR_Y1 - 4,
+    draw_icc_clock(draw, fonts, U1_X1 - 144, TOP_BAR_Y0 + 4, U1_X1 - 4, TOP_BAR_Y1 - 4,
                    b1_opp_c, active=((T_M1_END <= t < T_M3_END) or (T_M4_END <= t < T_M5_END)))
-    draw_icc_clock(draw, fonts, U1_X1 - 132, BOT_BAR_Y0 + 4, U1_X1 - 4, BOT_BAR_Y1 - 4,
+    draw_icc_clock(draw, fonts, U1_X1 - 144, BOT_BAR_Y0 + 4, U1_X1 - 4, BOT_BAR_Y1 - 4,
                    b1_our_c, active=((t < T_M1_END) or (T_M3_END <= t < T_M4_END)))
-    draw_icc_clock(draw, fonts, U2_X1 - 132, TOP_BAR_Y0 + 4, U2_X1 - 4, TOP_BAR_Y1 - 4,
+    draw_icc_clock(draw, fonts, U2_X1 - 144, TOP_BAR_Y0 + 4, U2_X1 - 4, TOP_BAR_Y1 - 4,
                    b2_opp_c, active=(T_M1_END <= t < T_M2_END))
-    draw_icc_clock(draw, fonts, U2_X1 - 132, BOT_BAR_Y0 + 4, U2_X1 - 4, BOT_BAR_Y1 - 4,
+    draw_icc_clock(draw, fonts, U2_X1 - 144, BOT_BAR_Y0 + 4, U2_X1 - 4, BOT_BAR_Y1 - 4,
                    b2_our_c, active=(T_ARC_LAND <= t < T_M6_END), sit_wait=b2_sitting)
 
     cy_bot = (BOT_BAR_Y0 + BOT_BAR_Y1) // 2
     if b2_sitting:
-        draw.rectangle([U2_X1 - 238, cy_bot - 12, U2_X1 - 140, cy_bot + 12],
+        draw.rectangle([U2_X1 - 256, cy_bot - 13, U2_X1 - 152, cy_bot + 13],
                        fill=(255, 236, 195), outline=COL_TRANSFER_ORANGE, width=2)
-        draw.text((U2_X1 - 189, cy_bot), "SIT: WAIT R", font=fonts["badge"], fill=(165, 72, 0), anchor="mm")
+        draw.text((U2_X1 - 204, cy_bot), "SIT: WAIT R", font=fonts["badge"], fill=(165, 72, 0), anchor="mm")
 
     if t >= T_M5_END:
-        draw.rectangle([U1_X1 - 238, cy_bot - 12, U1_X1 - 140, cy_bot + 12],
+        draw.rectangle([U1_X1 - 256, cy_bot - 13, U1_X1 - 152, cy_bot + 13],
                        fill=(255, 224, 226), outline=COL_ICC_RED_HL, width=2)
-        draw.text((U1_X1 - 189, cy_bot), "-2 QUEENS!", font=fonts["badge"], fill=COL_ICC_RED_HL, anchor="mm")
+        draw.text((U1_X1 - 204, cy_bot), "-2 QUEENS!", font=fonts["badge"], fill=COL_ICC_RED_HL, anchor="mm")
 
-    # 3. Vertical ICC BlitzIn Pocket Columns alongside Board 1 & Board 2
+    # Vertical ICC Pocket Columns right between Board 1 & Board 2
     draw_icc_vertical_pocket_column(
         frame, draw, sprites, fonts, POCK1_X0, POCK1_W,
         opp_pieces=st["b1_opp_pocket"], our_pieces=st["b1_our_pocket"], board_num=1,
@@ -319,36 +300,27 @@ def render_frame_at_time(
         flash_our_piece="R" if (T_ARC_LAND <= t < T_M6_START) else None,
     )
 
-    # 4. Center Win32 3-Column Move Sheet + Readout beside `Actions` button
+    # Mid-Bottom Win32 Split Console: Move Sheet (Left) + Actions/Status (Right)
     rows: list[tuple[str, str, str, bool]] = [
-        ("60", "B2 White", "P@b7!  (opens d8)", True),
+        ("60", "B2 White", "P@b7!    (pins queenside, prepares d8 net)", True),
     ]
     if t >= T_M1_START:
-        rows.append(("61", "B1 Black", "Qfxf2+!  [QUEEN SAC #1]", True))
+        rows.append(("61", "B1 Black", "Qfxf2+!  [QUEEN SACRIFICE #1 ON f2]", True))
     if t >= T_M2_START:
-        rows.append(("62", "B2 Black", "Bxc5     (14 hanging)", False))
+        rows.append(("62", "B2 Black", "Bxc5     (14 hanging pieces; B2 now sits!)", False))
     if t >= T_M3_START:
-        rows.append(("63", "B1 White", "Rxf2     (takes Q #1)", False))
+        rows.append(("63", "B1 White", "Rxf2     (forced to eat Queen #1 w/ Rook)", False))
     if t >= T_M4_START:
-        rows.append(("64", "B1 Black", "Qxf2+!!  [QUEEN SAC #2]", True))
+        rows.append(("64", "B1 Black", "Qxf2+!!  [QUEEN SACRIFICE #2 — WINS ROOK]", True))
     if t >= T_M5_START:
-        rows.append(("65", "B1 White", "Kxf2     (takes Q #2)", False))
+        rows.append(("65", "B1 White", "Kxf2     (opp B2 holds 3 Queens, 1 ply late)", False))
     if t >= T_ARC_LAND:
-        rows.append((">>", "PASS R", "Rook -> Partner B2 [+M1]", True))
+        rows.append((">>", "PASS R", "Rook -> Partner B2 Pocket  [99.9% / +M1]", True))
     if t >= T_M6_START:
-        rows.append(("66", "B2 White", "R@d8#    1-0 CHECKMATE", True))
+        rows.append(("66", "B2 White", "R@d8#    1-0  TEAMMATE DROP CHECKMATE!", True))
     draw_icc_win32_movesheet(draw, fonts, rows, active_idx=len(rows) - 1)
 
-    # Box right beside raised `Actions` button (`MID_X0 + 124 .. MID_X1 - 12`)
-    rx0, ry0, rx1, ry1 = MID_X0 + 124, B1_Y + 422, MID_X1 - 12, B1_Y + 468
-    draw_win32_box(draw, rx0, ry0, rx1, ry1, fill=COL_BG_WHITE, sunken=True)
     hang_txt = "CHAOS: 14 HANGING PIECES!" if t >= T_M2_END else "CHAOS: 12 HANGING PIECES"
-    draw.text(((rx0 + rx1) // 2, (ry0 + ry1) // 2), hang_txt,
-              font=fonts["lv_row_b"], fill=COL_ICC_RED_HL if t >= T_M2_END else COL_TXT_DARK, anchor="mm")
-
-    # Teammate Tactical Status Box below `Actions` button
-    sx0, sy0, sx1, sy1 = MID_X0 + 12, B1_Y + 478, MID_X1 - 12, B1_Y + 532
-    draw_win32_box(draw, sx0, sy0, sx1, sy1, fill=COL_OUR_TINT if t >= T_ARC_LAND else COL_BG_WHITE, sunken=True)
     if t < T_M1_START:
         st_txt, st_col = "B1 HAS TWO QUEENS AIMED AT f2...", COL_TXT_DARK
     elif t < T_ARC_START:
@@ -359,10 +331,10 @@ def render_frame_at_time(
         st_txt, st_col = "ROOK LANDS IN B2 POCKET -> MATE IN 1 (R@d8#)", COL_OUR_TEAM
     else:
         st_txt, st_col = "66. R@d8#  TEAMMATE DROP CHECKMATE!", COL_OUR_TEAM
-    draw.text(((sx0 + sx1) // 2, (sy0 + sy1) // 2), st_txt, font=fonts["lv_row_b"], fill=st_col, anchor="mm")
+    draw_icc_console_status(draw, fonts, hang_txt, t >= T_M2_END, st_txt, st_col, t >= T_ARC_LAND)
 
-    # 5. Render Static + Animated Pieces
-    piece_px = 62
+    # Static & Animated Pieces (`68px` inside `74px` squares!)
+    piece_px = 68
     pad = (SQ - piece_px) // 2
     for bx, flipped, pmap in ((B1_X, True, st["b1_map"]), (B2_X, False, st["b2_map"])):
         for sq_nm, sym in pmap.items():
@@ -376,27 +348,27 @@ def render_frame_at_time(
             x1, y1 = square_center(bx, B1_Y, dst_sq, flipped)
             cx_m = x0 + (x1 - x0) * p
             cy_m = y0 + (y1 - y0) * p
-            sp_sz = 72 if is_drop and 0.05 < p < 0.95 else piece_px
+            sp_sz = 78 if is_drop and 0.05 < p < 0.95 else piece_px
             frame.alpha_composite(sprites[(sym, sp_sz)],
                                   dest=(int(round(cx_m - sp_sz * 0.5)), int(round(cy_m - sp_sz * 0.5))))
 
     if t >= T_M6_END:
         kx, ky = square_top_left(B2_X, B1_Y, "e8", False)
-        bx_c, by_c = kx + SQ - 12, ky + 12
-        draw.ellipse([bx_c - 12, by_c - 12, bx_c + 12, by_c + 12],
+        bx_c, by_c = kx + SQ - 13, ky + 13
+        draw.ellipse([bx_c - 13, by_c - 13, bx_c + 13, by_c + 13],
                      fill=COL_ICC_RED_HL, outline=(255, 255, 255), width=2)
         draw.text((bx_c, by_c), "#", font=fonts["player"], fill=(255, 255, 255), anchor="mm")
 
-    # 6. Cross-Board Rook Transfer Arc (`6.02s .. 7.55s`)
+    # Cross-Board Rook Transfer Arc (`6.02s .. 7.55s`)
     p0 = square_center(B1_X, B1_Y, "f2", True)
     p2 = b2_r_slot
-    p1 = ((p0[0] + p2[0]) * 0.5, min(p0[1], p2[1]) - 135.0)
+    p1 = ((p0[0] + p2[0]) * 0.5, min(p0[1], p2[1]) - 140.0)
 
     if T_M4_END <= t < T_ARC_START:
         rx, ry = int(round(p0[0])), int(round(p0[1]))
-        draw.rectangle([rx - 33, ry - 33, rx + 33, ry + 33],
+        draw.rectangle([rx - 36, ry - 36, rx + 36, ry + 36],
                        fill=(255, 244, 180), outline=COL_ICC_RED_HL, width=3)
-        frame.alpha_composite(sprites[("R", 62)], dest=(rx - 31, ry - 31))
+        frame.alpha_composite(sprites[("R", 68)], dest=(rx - 34, ry - 34))
     elif T_ARC_START <= t < T_ARC_LAND:
         u = clamp01((t - T_ARC_START) / (T_ARC_LAND - T_ARC_START))
         n_segs_arc = 36
@@ -413,25 +385,25 @@ def render_frame_at_time(
             prev = pt
         hx, hy = quadratic_bezier(p0, p1, p2, u)
         ix, iy = int(round(hx)), int(round(hy))
-        draw.rectangle([ix - 38, iy - 38, ix + 38, iy + 38],
+        draw.rectangle([ix - 41, iy - 41, ix + 41, iy + 41],
                        fill=(255, 246, 195), outline=COL_ICC_RED_HL, width=3)
-        frame.alpha_composite(sprites[("R", 72)], dest=(ix - 36, iy - 36))
+        frame.alpha_composite(sprites[("R", 78)], dest=(ix - 39, iy - 39))
     elif T_ARC_LAND <= t < T_ARC_LAND + 0.40:
         lx, ly = int(round(b2_r_slot[0])), int(round(b2_r_slot[1]))
-        pad_f = int(26 + 18 * ((t - T_ARC_LAND) / 0.40))
+        pad_f = int(28 + 18 * ((t - T_ARC_LAND) / 0.40))
         draw.rectangle([lx - pad_f, ly - pad_f, lx + pad_f, ly + pad_f], outline=COL_ICC_RED_HL, width=3)
 
-    # 7. Bottom ICC Win32 Eval Bar & Jagged Graph
+    # Bottom ICC Win32 Eval Bar & Jagged Graph
     draw_icc_eval_panel(
         frame, draw, fonts, t, st["win_pct"], GRAPH_POINTS, st["active_pts"],
         spike_slot=10, spike_time=T_ARC_LAND, mate_time=T_M6_END,
         spike_callout="ROOK PASS -> 99.9% (+M1)",
     )
 
-    # 8. Top Headline (`double queen sac`)
-    draw.text((W // 2, 34), "double queen sac", font=fonts["headline"], fill=COL_TXT_BLACK, anchor="mm")
+    # Top Headline (`double queen sac`)
+    draw.text((W // 2, 40), "double queen sac", font=fonts["headline"], fill=COL_TXT_BLACK, anchor="mm")
 
-    # 9. End Card (`12.50s .. 15.00s`) — Classic 2006 ICC BlitzIn Match Result Dialog Window
+    # End Card (`12.50s .. 15.00s`) — Classic 2006 ICC Match Result Modal Window
     if t >= T_ENDCARD:
         a = clamp01((t - T_ENDCARD) / 0.16)
         ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -440,34 +412,34 @@ def render_frame_at_time(
         frame.alpha_composite(ov)
         if a > 0.45:
             draw = ImageDraw.Draw(frame)
-            wx0, wy0, wx1, wy1 = 410, 290, 1510, 760
+            wx0, wy0, wx1, wy1 = 190, 440, 1250, 940
             draw_win32_box(draw, wx0, wy0, wx1, wy1, fill=COL_BG_PANEL, sunken=False)
-            draw.rectangle([wx0 + 4, wy0 + 4, wx1 - 4, wy0 + 36], fill=(10, 96, 180))
-            draw.text((wx0 + 16, wy0 + 20),
+            draw.rectangle([wx0 + 4, wy0 + 4, wx1 - 4, wy0 + 38], fill=(10, 96, 180))
+            draw.text((wx0 + 16, wy0 + 21),
                       "ICC Match Result  —  talisman-bughouse-engine (v9)",
                       font=fonts["player"], fill=(255, 255, 255), anchor="lm")
-            draw_win32_box(draw, wx1 - 30, wy0 + 8, wx1 - 8, wy0 + 32, fill=COL_BG_PANEL, sunken=False)
-            draw.text((wx1 - 19, wy0 + 20), "X", font=fonts["team_pill"], fill=COL_TXT_BLACK, anchor="mm")
+            draw_win32_box(draw, wx1 - 32, wy0 + 8, wx1 - 8, wy0 + 34, fill=COL_BG_PANEL, sunken=False)
+            draw.text((wx1 - 20, wy0 + 21), "X", font=fonts["team_pill"], fill=COL_TXT_BLACK, anchor="mm")
 
-            draw_win32_box(draw, wx0 + 28, wy0 + 58, wx1 - 28, wy1 - 88, fill=COL_BG_WHITE, sunken=True)
-            draw.text((W // 2, wy0 + 102),
+            draw_win32_box(draw, wx0 + 28, wy0 + 60, wx1 - 28, wy1 - 88, fill=COL_BG_WHITE, sunken=True)
+            draw.text((W // 2, wy0 + 108),
                       "400-GAME HEAD-TO-HEAD BENCHMARK  (vs. Hivemind v3)",
                       font=fonts["end_kicker"], fill=COL_OUR_TEAM, anchor="mm")
-            draw.text((W // 2, wy0 + 195), "392 W · 4 D · 4 L",
+            draw.text((W // 2, wy0 + 206), "392 W · 4 D · 4 L",
                       font=fonts["end_hero"], fill=COL_TXT_BLACK, anchor="mm")
-            draw.line([(wx0 + 140, wy0 + 262), (wx1 - 140, wy0 + 262)], fill=(195, 202, 210), width=2)
-            draw.text((W // 2, wy0 + 312), "10,000 GPU hours",
+            draw.line([(wx0 + 120, wy0 + 278), (wx1 - 120, wy0 + 278)], fill=(195, 202, 210), width=2)
+            draw.text((W // 2, wy0 + 332), "10,000 GPU hours",
                       font=fonts["end_sub"], fill=(10, 96, 180), anchor="mm")
 
-            draw_win32_box(draw, W // 2 - 68, wy1 - 64, W // 2 + 68, wy1 - 22, fill=(236, 238, 236), sunken=False)
-            draw.text((W // 2, wy1 - 43), "OK", font=fonts["actions_btn"], fill=COL_TXT_BLACK, anchor="mm")
+            draw_win32_box(draw, W // 2 - 70, wy1 - 66, W // 2 + 70, wy1 - 22, fill=(236, 238, 236), sunken=False)
+            draw.text((W // 2, wy1 - 44), "OK", font=fonts["actions_btn"], fill=COL_TXT_BLACK, anchor="mm")
 
     return frame
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--out-mp4", default=str(REPO_ROOT / "media/double_queen_sac_1080p60.mp4"))
+    ap.add_argument("--out-mp4", default=str(REPO_ROOT / "media/double_queen_sac.mp4"))
     ap.add_argument("--out-frame0", default=str(REPO_ROOT / "media/double_queen_sac_frame0.png"))
     ap.add_argument("--keyframes-dir", default="")
     args = ap.parse_args()
@@ -478,7 +450,7 @@ def main() -> int:
         os.makedirs(args.keyframes_dir, exist_ok=True)
 
     fonts = load_icc_fonts()
-    print("1/3 Building ICC BlitzIn vector pieces & static dual-board canvas...")
+    print("1/3 Building 1440x1440 (1:1 Square) ICC BlitzIn canvas...")
     sprites = build_icc_piece_sprites()
     static_base = build_static_icc_base(
         fonts,
@@ -488,7 +460,7 @@ def main() -> int:
         b2_our_color_label="White",
         b1_opp_color_label="White",
         b2_opp_color_label="Black",
-        teammate_bridge_text="<--  OUR TEAM (PARTNERS):  B1 SACS 2 QUEENS TO FEED B2  -->",
+        teammate_bridge_text="PARTNERS:  B1 SACS 2 QUEENS -> FEEDS B2 ROOK",
     )
 
     silent_mp4 = args.out_mp4 + ".silent.mp4"
@@ -504,15 +476,12 @@ def main() -> int:
 
     qa_frames = {
         0: "00_frame0_hook.png",
-        int(3.20 * FPS): "01_sac1_and_chaos.png",
-        int(5.30 * FPS): "02_double_queen_sac.png",
         int(6.85 * FPS): "03_rook_transfer_arc.png",
-        int(7.70 * FPS): "04_vertical_cliff_99pct.png",
         int(10.80 * FPS): "05_checkmate_Rd8.png",
         int(13.50 * FPS): "06_endcard.png",
     }
 
-    print(f"2/3 Encoding {TOTAL_FRAMES} video frames (1080p60)...")
+    print(f"2/3 Encoding {TOTAL_FRAMES} square frames ({W}x{H} @ {FPS}fps)...")
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
 

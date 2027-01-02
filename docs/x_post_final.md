@@ -1,26 +1,26 @@
 # Final X Launch Post — Talisman v9 (`392 W · 4 D · 4 L`)
 
 > **Status:** Final copy-paste-ready draft (`2027-01-01`)  
-> **Primary Video (Attach to Post 1):** [`media/double_queen_sac_1080p60.mp4`](../media/double_queen_sac_1080p60.mp4) (`1080p60`, H.264 + AAC chess SFX)  
-> **Secondary Clip (Attach to Reply 1 / Post 2):** [`media/knight_underpromotion_1080p60.mp4`](../media/knight_underpromotion_1080p60.mp4) or [`media/knight_underpromotion.gif`](../media/knight_underpromotion.gif)  
+> **Primary Video (Attach to Post 1):** [`media/double_queen_sac.mp4`](../media/double_queen_sac.mp4) (`1440×1440` 1:1 square @ `60 fps`, H.264 + AAC chess SFX)  
+> **Secondary Clip (Attach to Reply 1 / Post 2):** [`media/knight_underpromotion.mp4`](../media/knight_underpromotion.mp4) or [`media/knight_underpromotion.gif`](../media/knight_underpromotion.gif)  
 > **Full Game Citations & Raw Replays:** [`media/README.md`](../media/README.md) · [`media/replays/`](../media/replays/)
 
 ---
 
 ## Visual Preview
 
-| Post 1 Hero Video — `double queen sac` ([MP4](../media/double_queen_sac_1080p60.mp4)) | Reply / Clip 2 — `knight under-promotion` ([MP4](../media/knight_underpromotion_1080p60.mp4) · [GIF](../media/knight_underpromotion.gif)) |
+| Post 1 Hero Video — `double queen sac` ([MP4](../media/double_queen_sac.mp4)) | Reply / Clip 2 — `knight under-promotion` ([MP4](../media/knight_underpromotion.mp4) · [GIF](../media/knight_underpromotion.gif)) |
 | :---: | :---: |
-| [![double queen sac frame 0](../media/double_queen_sac_frame0.png)](../media/double_queen_sac_1080p60.mp4) | ![knight under-promotion gif](../media/knight_underpromotion.gif) |
+| [![double queen sac frame 0](../media/double_queen_sac_frame0.png)](../media/double_queen_sac.mp4) | ![knight under-promotion gif](../media/knight_underpromotion.gif) |
 | *Game `p00095` (`after_p1/stock_equal_120s/part4/game_0095.jsonl`, Plies 60–66): Board 1 sacrifices **both Queens** on `f2` amid 14 hanging pieces while Board 2 sits `1.25s` waiting to drop the captured Rook for `R@d8#`.* | *Game `p00077` (`after_p2/stock_equal_120s/part4/game_0077.jsonl`, Plies 95–104): Board 1 sacrifices its **only Queen for a Pawn** (`Qxg7+!!`) to feed 1 pawn to Board 2, which drops `P@f2+!`, **under-promotes `f1=N+!!`** while the opponent holds 2 Queens, and smothers `Ke1` with 3 Knights (`Ng2#`).* |
 
 ---
 
 ## Option A (Recommended): Single Long-Form X Post + Self-Reply With Links
 
-> *Why this format performs best on X:* Native `1080p60` video + zero external URLs in Post 1 maximizes autoplay retention and feed distribution; Reply 1 carries the second clip (`knight under-promotion`) plus the GitHub & Hugging Face links.
+> *Why this format performs best on X:* Native `1440×1440` 1:1 square @ `60 fps` video + zero external URLs in Post 1 maximizes autoplay retention and feed distribution; Reply 1 carries the second clip (`knight under-promotion`) plus the GitHub & Hugging Face links.
 
-### Post 1 — Attach [`media/double_queen_sac_1080p60.mp4`](../media/double_queen_sac_1080p60.mp4)
+### Post 1 — Attach [`media/double_queen_sac.mp4`](../media/double_queen_sac.mp4)
 
 ```text
 Almost every AI benchmark lives in a turn-based illusion: the world freezes while the model thinks.
@@ -59,7 +59,7 @@ Across 1800+ Elo matches, pairing one solid/feeder board with one sharp/open boa
 Open-sourced the full C++17/TensorRT engine, 2.33 MB ONNX weights, 12k-game theory lab, and cited benchmark replays below 👇
 ```
 
-### Reply 1 (Immediate Self-Reply) — Attach [`media/knight_underpromotion_1080p60.mp4`](../media/knight_underpromotion_1080p60.mp4) *(or [`knight_underpromotion.gif`](../media/knight_underpromotion.gif))*
+### Reply 1 (Immediate Self-Reply) — Attach [`media/knight_underpromotion.mp4`](../media/knight_underpromotion.mp4) *(or [`knight_underpromotion.gif`](../media/knight_underpromotion.gif))*
 
 ```text
 One more favorite clip from the benchmark suite (p00077 — #1 out of 76 Knight under-promotions played by Talisman v9 across 1,400 Stage 3 games):
@@ -79,7 +79,7 @@ https://huggingface.co/jj-walzer/talisman-bughouse-v9
 
 ## Option B: Classic 7-Post X Thread
 
-1. **Tweet `1/7` (Attach [`double_queen_sac_1080p60.mp4`](../media/double_queen_sac_1080p60.mp4)):**
+1. **Tweet `1/7` (Attach [`double_queen_sac.mp4`](../media/double_queen_sac.mp4)):**
    > Almost every AI benchmark lives in a turn-based illusion where the world freezes while the model thinks.
    >
    > Real life doesn't. Neither does bughouse chess (4 players, 2 boards, continuous clocks — where *doing nothing* is a move).
@@ -88,7 +88,7 @@ https://huggingface.co/jj-walzer/talisman-bughouse-v9
    >
    > Watch Board 1 sac **both Queens** on `f2` just to feed Board 2 a Rook for `R@d8#` — and 5 lessons for real-time AI in 2027: 🧵
 
-2. **Tweet `2/7` (Attach [`knight_underpromotion_1080p60.mp4`](../media/knight_underpromotion_1080p60.mp4) or [`knight_underpromotion.gif`](../media/knight_underpromotion.gif)):**
+2. **Tweet `2/7` (Attach [`knight_underpromotion.mp4`](../media/knight_underpromotion.mp4) or [`knight_underpromotion.gif`](../media/knight_underpromotion.gif)):**
    > First, my other favorite combination from the 1,400-game Stage 3 suite (`p00077`):
    >
    > Opponent on Board 2 holds **2 Queens + 7 minors** in hand (1 non-check move = instant death).

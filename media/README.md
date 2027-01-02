@@ -1,6 +1,6 @@
 # Talisman v9 Showcase Videos & Verifiable Game Citations
 
-This directory contains programmatic `1080p60` MP4 (with frame-accurate stereo AAC chess sound effects) and looping GIF renders of two cross-board combinations played by **Talisman v9** during its final 120-second Stage 3 benchmark evaluation against **Hivemind v3 (`upstream-it13`)** on Georgia Tech's PACE Phoenix cluster, along with git-tracked copies of the unmodified raw arena `.jsonl` game logs.
+This directory contains programmatic `1440×1440` (`1:1` square @ `60fps`) MP4 (with frame-accurate stereo AAC chess sound effects) and looping GIF renders of two cross-board combinations played by **Talisman v9** during its final 120-second Stage 3 benchmark evaluation against **Hivemind v3 (`upstream-it13`)** on Georgia Tech's PACE Phoenix cluster, along with git-tracked copies of the unmodified raw arena `.jsonl` game logs.
 
 ---
 
@@ -8,14 +8,14 @@ This directory contains programmatic `1080p60` MP4 (with frame-accurate stereo A
 
 | Clip | Media Assets | Cited Benchmark Arm & Match Score | Game ID & Tracked Replay Log | Combination Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. `double queen sac`** | [`double_queen_sac_1080p60.mp4`](double_queen_sac_1080p60.mp4)<br>[`double_queen_sac_frame0.png`](double_queen_sac_frame0.png) | `after_p1/stock_equal_120s`<br>**`392 W – 4 D – 4 L`** (`98.5%`, `+726.9 Elo`) | `part4/game_0095.jsonl` (`p00095`)<br>[`replays/after_p1_stock_equal_120s_part4_game_0095.jsonl`](replays/after_p1_stock_equal_120s_part4_game_0095.jsonl) | Board B (`B_black`) sacrifices **both Queens** on `f2` (`Qfxf2+!`, `Qxf2+!!`) amid 14 hanging pieces while Board A (`A_white`) sits `1.25s` waiting to drop the captured Rook for `R@d8#`. |
-| **2. `knight under-promotion`** | [`knight_underpromotion_1080p60.mp4`](knight_underpromotion_1080p60.mp4)<br>[`knight_underpromotion.gif`](knight_underpromotion.gif)<br>[`knight_underpromotion_frame0.png`](knight_underpromotion_frame0.png) | `after_p2/stock_equal_120s`<br>**`387 W – 2 D – 11 L`** (`97.0%`, `+603.9 Elo`) | `part4/game_0077.jsonl` (`p00077`)<br>[`replays/after_p2_stock_equal_120s_part4_game_0077.jsonl`](replays/after_p2_stock_equal_120s_part4_game_0077.jsonl) | Board A (`A_white`) sacrifices its only Queen for a pawn (`Qxg7+!!`) to feed 1 Black pawn to Board B (`B_black`), which drops `P@f2+!`, **under-promotes `f1=N+!!`** (while opponent holds 2 Queens in hand), and delivers 3-Knight smothered mate `Ng2#!!`. |
+| **1. `double queen sac`** | [`double_queen_sac.mp4`](double_queen_sac.mp4)<br>[`double_queen_sac_frame0.png`](double_queen_sac_frame0.png) | `after_p1/stock_equal_120s`<br>**`392 W – 4 D – 4 L`** (`98.5%`, `+726.9 Elo`) | `part4/game_0095.jsonl` (`p00095`)<br>[`replays/after_p1_stock_equal_120s_part4_game_0095.jsonl`](replays/after_p1_stock_equal_120s_part4_game_0095.jsonl) | Board B (`B_black`) sacrifices **both Queens** on `f2` (`Qfxf2+!`, `Qxf2+!!`) amid 14 hanging pieces while Board A (`A_white`) sits `1.25s` waiting to drop the captured Rook for `R@d8#`. |
+| **2. `knight under-promotion`** | [`knight_underpromotion.mp4`](knight_underpromotion.mp4)<br>[`knight_underpromotion.gif`](knight_underpromotion.gif)<br>[`knight_underpromotion_frame0.png`](knight_underpromotion_frame0.png) | `after_p2/stock_equal_120s`<br>**`387 W – 2 D – 11 L`** (`97.0%`, `+603.9 Elo`) | `part4/game_0077.jsonl` (`p00077`)<br>[`replays/after_p2_stock_equal_120s_part4_game_0077.jsonl`](replays/after_p2_stock_equal_120s_part4_game_0077.jsonl) | Board A (`A_white`) sacrifices its only Queen for a pawn (`Qxg7+!!`) to feed 1 Black pawn to Board B (`B_black`), which drops `P@f2+!`, **under-promotes `f1=N+!!`** (while opponent holds 2 Queens in hand), and delivers 3-Knight smothered mate `Ng2#!!`. |
 
 ---
 
 ## Clip 1 Citation — `double queen sac` (`p00095`)
 
-- **Video:** [`media/double_queen_sac_1080p60.mp4`](double_queen_sac_1080p60.mp4) (`1920×1080`, `60 fps`, H.264 `yuv420p` + `192 kbps` 44.1 kHz stereo AAC)
+- **Video:** [`media/double_queen_sac.mp4`](double_queen_sac.mp4) (`1440×1440` (`1:1` square, `60 fps`, H.264 `yuv420p` + `192 kbps` 44.1 kHz stereo AAC)
 - **Benchmark Suite:** Stage 3 Paired 120s After Evaluation — `runs/bench_v9/after_p1/stock_equal_120s/part4/game_0095.jsonl`
 - **Tracked Raw Replay:** [`media/replays/after_p1_stock_equal_120s_part4_game_0095.jsonl`](replays/after_p1_stock_equal_120s_part4_game_0095.jsonl)
   - **Replay SHA-256:** `f4a299e0e4af74ccbcb3b94e9b9365ba2cc0b17a445c692cd20ef318e89391b9`
@@ -46,7 +46,7 @@ This directory contains programmatic `1080p60` MP4 (with frame-accurate stereo A
 
 ## Clip 2 Citation — `knight under-promotion` (`p00077`)
 
-- **Video & GIF:** [`media/knight_underpromotion_1080p60.mp4`](knight_underpromotion_1080p60.mp4) (`1920×1080`, `60 fps`, H.264 + `192 kbps` AAC SFX) · [`media/knight_underpromotion.gif`](knight_underpromotion.gif) (`1280×720`, `25 fps`, 2-pass palette loop)
+- **Video & GIF:** [`media/knight_underpromotion.mp4`](knight_underpromotion.mp4) (`1440×1440` (`1:1` square, `60 fps`, H.264 + `192 kbps` AAC SFX) · [`media/knight_underpromotion.gif`](knight_underpromotion.gif) (`960×960`, `25 fps`, 2-pass palette loop)
 - **Benchmark Suite:** Stage 3 Paired 120s After Evaluation — `runs/bench_v9/after_p2/stock_equal_120s/part4/game_0077.jsonl`
 - **Tracked Raw Replay:** [`media/replays/after_p2_stock_equal_120s_part4_game_0077.jsonl`](replays/after_p2_stock_equal_120s_part4_game_0077.jsonl)
   - **Replay SHA-256:** `3ff2545073aa025a3308d7e42e8eb5a8e27cfe704500e904fb2302d534ed1a94`

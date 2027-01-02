@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Programmatic ICC BlitzIn (2006) 1080p60 MP4 (with synced chess SFX) & looping GIF
-renderer for Talisman v9's Knight under-promotion to victory (`knight under-promotion`,
+"""Programmatic 1:1 Square (`1440x1440 @ 60fps`) ICC BlitzIn MP4 (with synced chess SFX) &
+`960x960` looping GIF renderer for Talisman v9's Knight under-promotion (`knight under-promotion`,
 `after_p2/stock_equal_120s/part4/game_0077.jsonl`, Plies 95..104).
 
 Outputs:
-  - media/talisman_v9_knight_underpromo_1080p60.mp4  (1920x1080 @ 60fps H.264 + 192kbps AAC SFX)
-  - media/talisman_v9_knight_underpromo.gif          (1280x720 @ 25fps 2-pass palette looping GIF)
-  - media/talisman_v9_knight_underpromo_frame0.png   (Frame 0 PNG check)
+  - media/knight_underpromotion.mp4        (1440x1440 @ 60fps H.264 + 192kbps AAC SFX)
+  - media/knight_underpromotion.gif        (960x960 @ 25fps 2-pass palette looping GIF)
+  - media/knight_underpromotion_frame0.png (Frame 0 PNG check)
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
 
 from PIL import Image, ImageDraw
 
@@ -24,10 +23,8 @@ from icc_blitzin_theme import (
     B1_X,
     B1_Y,
     B2_X,
-    BOARD_PX,
     BOT_BAR_Y0,
     BOT_BAR_Y1,
-    COL_BG_WHITE,
     COL_ICC_RED_HL,
     COL_OUR_TEAM,
     COL_OUR_TINT,
@@ -35,8 +32,6 @@ from icc_blitzin_theme import (
     COL_TXT_BLACK,
     COL_TXT_DARK,
     H,
-    MID_X0,
-    MID_X1,
     POCK1_W,
     POCK1_X0,
     POCK2_W,
@@ -51,11 +46,11 @@ from icc_blitzin_theme import (
     build_icc_piece_sprites,
     build_static_icc_base,
     draw_icc_clock,
+    draw_icc_console_status,
     draw_icc_eval_panel,
     draw_icc_red_highlight,
     draw_icc_vertical_pocket_column,
     draw_icc_win32_movesheet,
-    draw_win32_box,
     load_icc_fonts,
     mux_chess_sfx_into_mp4,
     parse_board_placement,
@@ -67,20 +62,18 @@ FPS = 60
 DURATION_S = 11.6
 TOTAL_FRAMES = int(round(FPS * DURATION_S))
 
-# Board 1 (Left)  = Arena A (flipped=False, Talisman = A_white at bottom)
-# Board 2 (Right) = Arena B (flipped=True,  Talisman = B_black at bottom)
 FEN_A_S0 = "5q1k/ppp1b1pp/3p4/4n3/4Pn1P/2PP2Q1/PP1r2P1/RK5R"
-FEN_A_S1 = "5q1k/ppp1b1Qp/3p4/4n3/4Pn1P/2PP4/PP1r2P1/RK5R"    # 97. Qxg7+!!
-FEN_A_S2 = "5q2/ppp1b1kp/3p4/4n3/4Pn1P/2PP4/PP1r2P1/RK5R"      # 99. Kxg7
+FEN_A_S1 = "5q1k/ppp1b1Qp/3p4/4n3/4Pn1P/2PP4/PP1r2P1/RK5R"
+FEN_A_S2 = "5q2/ppp1b1kp/3p4/4n3/4Pn1P/2PP4/PP1r2P1/RK5R"
 
-FEN_B_S0 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P4P/R1Bb1K2"   # 95. Kf1
-FEN_B_S1 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P1p2P/R1Bb1K2" # 96. P@e2+
-FEN_B_S2 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P1p2P/R1BbK3"  # 98. Ke1
-FEN_B_S3 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P1pp1P/R1BbK3" # 100. P@f2+!
-FEN_B_S4 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1PKpp1P/R1Bb4"  # 101. Kd2
-FEN_B_S5 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1PKp2P/R1Bb1n2" # 102. f1=N+!!
-FEN_B_S6 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P1p2P/R1BbKn2" # 103. Ke1
-FEN_B_S7 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P4/2P1RP1n/P1P1p1nP/R1BbKn2"  # 104. Ng2#!!
+FEN_B_S0 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P4P/R1Bb1K2"
+FEN_B_S1 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P1p2P/R1Bb1K2"
+FEN_B_S2 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P1p2P/R1BbK3"
+FEN_B_S3 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P1pp1P/R1BbK3"
+FEN_B_S4 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1PKpp1P/R1Bb4"
+FEN_B_S5 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1PKp2P/R1Bb1n2"
+FEN_B_S6 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P1n2/2P1RP1n/P1P1p2P/R1BbKn2"
+FEN_B_S7 = "r1bqkb1r/2p1pppp/p1p5/3pP3/3P4/2P1RP1n/P1P1p1nP/R1BbKn2"
 
 T_E2_START, T_E2_END = 1.05, 1.42
 T_QXG7_START, T_QXG7_END = 1.68, 2.12
@@ -147,7 +140,6 @@ def quadratic_bezier(p0: tuple[float, float], p1: tuple[float, float],
 
 
 def state_at_time(t: float) -> dict:
-    # Board 1 (Arena A, flipped=False)
     if t < T_QXG7_START:
         b1_map, b1_anim, b1_hl = parse_board_placement(FEN_A_S0), None, ("d2", "d2")
     elif t < T_QXG7_END:
@@ -165,7 +157,6 @@ def state_at_time(t: float) -> dict:
     else:
         b1_map, b1_anim, b1_hl = parse_board_placement(FEN_A_S2), None, ("h8", "g7")
 
-    # Board 2 (Arena B, flipped=True)
     if t < T_E2_START:
         b2_map, b2_anim, b2_hl = parse_board_placement(FEN_B_S0), None, ("f4", "f4")
     elif t < T_E2_END:
@@ -268,7 +259,6 @@ def render_frame_at_time(
     st = state_at_time(t)
     frame = static_base.copy()
 
-    # 1. Tactical Target Highlights + Exact ICC 3px Red Square Outlines
     hl_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     hd = ImageDraw.Draw(hl_layer)
 
@@ -299,35 +289,35 @@ def render_frame_at_time(
             for sq_nm in ({hl[0], hl[1]}):
                 draw_icc_red_highlight(draw, bx, B1_Y, sq_nm, flipped)
 
-    # 2. ICC BlitzIn Clocks & Status Tags
+    # Clocks & Tactical Status Badges
     b1_opp_c, b1_our_c, b2_opp_c, b2_our_c = st["clocks"]
     b2_sitting = T_KE1A_END <= t < T_ARC_LAND
 
-    draw_icc_clock(draw, fonts, U1_X1 - 132, TOP_BAR_Y0 + 4, U1_X1 - 4, TOP_BAR_Y1 - 4,
+    draw_icc_clock(draw, fonts, U1_X1 - 144, TOP_BAR_Y0 + 4, U1_X1 - 4, TOP_BAR_Y1 - 4,
                    b1_opp_c, active=(T_QXG7_END <= t < T_KXG7_END))
-    draw_icc_clock(draw, fonts, U1_X1 - 132, BOT_BAR_Y0 + 4, U1_X1 - 4, BOT_BAR_Y1 - 4,
+    draw_icc_clock(draw, fonts, U1_X1 - 144, BOT_BAR_Y0 + 4, U1_X1 - 4, BOT_BAR_Y1 - 4,
                    b1_our_c, active=(t < T_QXG7_END))
-    draw_icc_clock(draw, fonts, U2_X1 - 132, TOP_BAR_Y0 + 4, U2_X1 - 4, TOP_BAR_Y1 - 4,
+    draw_icc_clock(draw, fonts, U2_X1 - 144, TOP_BAR_Y0 + 4, U2_X1 - 4, TOP_BAR_Y1 - 4,
                    b2_opp_c, active=((T_E2_END <= t < T_KE1A_END) or (T_PF2_END <= t < T_KD2_END) or (T_PROMO_END <= t < T_KE1B_END)))
-    draw_icc_clock(draw, fonts, U2_X1 - 132, BOT_BAR_Y0 + 4, U2_X1 - 4, BOT_BAR_Y1 - 4,
+    draw_icc_clock(draw, fonts, U2_X1 - 144, BOT_BAR_Y0 + 4, U2_X1 - 4, BOT_BAR_Y1 - 4,
                    b2_our_c, active=(T_ARC_LAND <= t < T_MATE_END), sit_wait=b2_sitting)
 
     cy_bot = (BOT_BAR_Y0 + BOT_BAR_Y1) // 2
     if b2_sitting:
-        draw.rectangle([U2_X1 - 238, cy_bot - 12, U2_X1 - 140, cy_bot + 12],
+        draw.rectangle([U2_X1 - 256, cy_bot - 13, U2_X1 - 152, cy_bot + 13],
                        fill=(255, 236, 195), outline=COL_TRANSFER_ORANGE, width=2)
-        draw.text((U2_X1 - 189, cy_bot), "SIT: WAIT P", font=fonts["badge"], fill=(165, 72, 0), anchor="mm")
+        draw.text((U2_X1 - 204, cy_bot), "SIT: WAIT P", font=fonts["badge"], fill=(165, 72, 0), anchor="mm")
     elif t >= T_PROMO_END:
-        draw.rectangle([U2_X1 - 238, cy_bot - 12, U2_X1 - 140, cy_bot + 12],
+        draw.rectangle([U2_X1 - 256, cy_bot - 13, U2_X1 - 152, cy_bot + 13],
                        fill=COL_OUR_TINT, outline=COL_OUR_TEAM, width=2)
-        draw.text((U2_X1 - 189, cy_bot), "f1=N+! CAGE", font=fonts["badge"], fill=COL_OUR_TEAM, anchor="mm")
+        draw.text((U2_X1 - 204, cy_bot), "f1=N+! CAGE", font=fonts["badge"], fill=COL_OUR_TEAM, anchor="mm")
 
     if t >= T_QXG7_END:
-        draw.rectangle([U1_X1 - 238, cy_bot - 12, U1_X1 - 140, cy_bot + 12],
+        draw.rectangle([U1_X1 - 256, cy_bot - 13, U1_X1 - 152, cy_bot + 13],
                        fill=(255, 224, 226), outline=COL_ICC_RED_HL, width=2)
-        draw.text((U1_X1 - 189, cy_bot), "QUEEN SAC!", font=fonts["badge"], fill=COL_ICC_RED_HL, anchor="mm")
+        draw.text((U1_X1 - 204, cy_bot), "QUEEN SAC!", font=fonts["badge"], fill=COL_ICC_RED_HL, anchor="mm")
 
-    # 3. Vertical ICC BlitzIn Pocket Strips (shows `Q2`, `B3`, `N4` in Opp B2 strip!)
+    # Vertical ICC Pocket Columns right between Board 1 & Board 2
     draw_icc_vertical_pocket_column(
         frame, draw, sprites, fonts, POCK1_X0, POCK1_W,
         opp_pieces=st["b1_opp_pocket"], our_pieces=st["b1_our_pocket"], board_num=1,
@@ -338,40 +328,33 @@ def render_frame_at_time(
         flash_our_piece="p" if (T_ARC_LAND <= t < T_PF2_START) else None,
     )
 
-    # 4. Center Win32 3-Column Move Sheet + Readout beside `Actions` button
+    # Mid-Bottom Win32 Split Console
     rows: list[tuple[str, str, str, bool]] = [
-        ("95", "B2 White", "Kf1      (holds Q B3 N4!)", False),
+        ("95", "B2 White", "Kf1      (opp holds Q B3 N4 in hand!)", False),
     ]
     if t >= T_E2_START:
-        rows.append(("96", "B2 Black", "P@e2+!   (uses last pawn)", True))
+        rows.append(("96", "B2 Black", "P@e2+!   (drops last reserve pawn w/ check)", True))
     if t >= T_QXG7_START:
-        rows.append(("97", "B1 White", "Qxg7+!!  [SAC Q FOR PAWN]", True))
+        rows.append(("97", "B1 White", "Qxg7+!!  [SACS ONLY QUEEN TO FEED PAWN!]", True))
     if t >= T_KE1A_START:
-        rows.append(("98", "B2 White", "Ke1      (B2 waits for P)", False))
+        rows.append(("98", "B2 White", "Ke1      (B2 waits for partner's g7 pawn)", False))
     if t >= T_KXG7_START:
-        rows.append(("99", "B1 Black", "Kxg7     (opp B2 has 2Q!)", False))
+        rows.append(("99", "B1 Black", "Kxg7     (opp B2 now holds 2 QUEENS!)", False))
     if t >= T_ARC_LAND:
-        rows.append((">>", "PASS p", "Pawn -> Partner B2 [+M3]", True))
+        rows.append((">>", "PASS p", "Pawn -> Partner B2 Pocket  [99.9% / +M3]", True))
     if t >= T_PF2_START:
-        rows.append(("100", "B2 Black", "P@f2+!   (forces 24.Kd2)", True))
+        rows.append(("100", "B2 Black", "P@f2+!   (drops fed pawn, forces 24.Kd2)", True))
     if t >= T_KD2_START:
-        rows.append(("101", "B2 White", "Kd2", False))
+        rows.append(("101", "B2 White", "Kd2      (only legal move)", False))
     if t >= T_PROMO_START:
-        rows.append(("102", "B2 Black", "f1=N+!!  [UNDERPROMO!]", True))
+        rows.append(("102", "B2 Black", "f1=N+!!  [FORCED KNIGHT UNDER-PROMOTION!]", True))
     if t >= T_KE1B_START:
-        rows.append(("103", "B2 White", "Ke1      (forced back)", False))
+        rows.append(("103", "B2 White", "Ke1      (f1=Q?? is not check & loses!)", False))
     if t >= T_MATE_START:
-        rows.append(("104", "B2 Black", "Ng2#!!   3-KNIGHT MATE!", True))
+        rows.append(("104", "B2 Black", "Ng2#!!   0-1  3-KNIGHT SMOTHERED MATE!", True))
     draw_icc_win32_movesheet(draw, fonts, rows, active_idx=len(rows) - 1)
 
-    rx0, ry0, rx1, ry1 = MID_X0 + 124, B1_Y + 422, MID_X1 - 12, B1_Y + 468
-    draw_win32_box(draw, rx0, ry0, rx1, ry1, fill=COL_BG_WHITE, sunken=True)
-    opp_q_txt = "OPP B2 POCKET: 2 QUEENS + 7 MINORS!" if t >= T_KXG7_END else "OPP B2 POCKET: 1 QUEEN + 7 MINORS!"
-    draw.text(((rx0 + rx1) // 2, (ry0 + ry1) // 2), opp_q_txt,
-              font=fonts["lv_row_b"], fill=COL_ICC_RED_HL, anchor="mm")
-
-    sx0, sy0, sx1, sy1 = MID_X0 + 12, B1_Y + 478, MID_X1 - 12, B1_Y + 532
-    draw_win32_box(draw, sx0, sy0, sx1, sy1, fill=COL_OUR_TINT if t >= T_ARC_LAND else COL_BG_WHITE, sunken=True)
+    opp_q_txt = "OPP B2 HAND: 2 QUEENS + 7 MINORS!" if t >= T_KXG7_END else "OPP B2 HAND: 1 QUEEN + 7 MINORS!"
     if t < T_QXG7_START:
         st_txt, st_col = "B2 NEEDS 1 MORE PAWN BEFORE OPP DROPS 2Q!", COL_TXT_DARK
     elif t < T_ARC_LAND:
@@ -382,10 +365,10 @@ def render_frame_at_time(
         st_txt, st_col = "102. f1=N+!!  (f1=Q?? IS NOT CHECK & LOSES!)", COL_OUR_TEAM
     else:
         st_txt, st_col = "104. Ng2#!!  3-KNIGHT SMOTHERED CHECKMATE!", COL_OUR_TEAM
-    draw.text(((sx0 + sx1) // 2, (sy0 + sy1) // 2), st_txt, font=fonts["lv_row_b"], fill=st_col, anchor="mm")
+    draw_icc_console_status(draw, fonts, opp_q_txt, True, st_txt, st_col, t >= T_ARC_LAND)
 
-    # 5. Pieces (Static + Animated)
-    piece_px = 62
+    # Pieces (`68px` inside `74px` squares)
+    piece_px = 68
     pad = (SQ - piece_px) // 2
     for bx, flipped, pmap in ((B1_X, False, st["b1_map"]), (B2_X, True, st["b2_map"])):
         for sq_nm, sym in pmap.items():
@@ -399,36 +382,35 @@ def render_frame_at_time(
             x1, y1 = square_center(bx, B1_Y, dst_sq, flipped)
             cx_m = x0 + (x1 - x0) * p
             cy_m = y0 + (y1 - y0) * p
-            sp_sz = 72 if is_drop and 0.05 < p < 0.95 else piece_px
+            sp_sz = 78 if is_drop and 0.05 < p < 0.95 else piece_px
             frame.alpha_composite(sprites[(sym, sp_sz)],
                                   dest=(int(round(cx_m - sp_sz * 0.5)), int(round(cy_m - sp_sz * 0.5))))
 
-    # Clean `f1=N+!!` badge centered inside empty square `f2` right beneath promoted Knight on `f1`
     if t >= T_PROMO_END:
         f1x, f1y = square_top_left(B2_X, B1_Y, "f1", True)
         tag_cx = f1x + SQ // 2
-        tag_y = f1y + SQ + 15
-        draw.rectangle([tag_cx - 32, tag_y - 11, tag_cx + 32, tag_y + 11],
+        tag_y = f1y + SQ + 16
+        draw.rectangle([tag_cx - 34, tag_y - 11, tag_cx + 34, tag_y + 11],
                        fill=(255, 244, 175), outline=COL_ICC_RED_HL, width=2)
         draw.text((tag_cx, tag_y), "f1=N+!!", font=fonts["badge"], fill=COL_TXT_BLACK, anchor="mm")
 
     if t >= T_MATE_END:
         kx, ky = square_top_left(B2_X, B1_Y, "e1", True)
-        bx_c, by_c = kx + SQ - 12, ky + 12
-        draw.ellipse([bx_c - 12, by_c - 12, bx_c + 12, by_c + 12],
+        bx_c, by_c = kx + SQ - 13, ky + 13
+        draw.ellipse([bx_c - 13, by_c - 13, bx_c + 13, by_c + 13],
                      fill=COL_ICC_RED_HL, outline=(255, 255, 255), width=2)
         draw.text((bx_c, by_c), "#", font=fonts["player"], fill=(255, 255, 255), anchor="mm")
 
-    # 6. Cross-Board Pawn Transfer Arc (`2.60s .. 3.85s`)
+    # Cross-Board Pawn Transfer Arc (`2.60s .. 3.85s`)
     p0 = square_center(B1_X, B1_Y, "g7", False)
     p2 = b2_p_slot
-    p1 = ((p0[0] + p2[0]) * 0.5 + 20.0, min(p0[1], p2[1]) - 90.0)
+    p1 = ((p0[0] + p2[0]) * 0.5 + 15.0, min(p0[1], p2[1]) - 85.0)
 
     if T_QXG7_END <= t < T_ARC_START:
         rx, ry = int(round(p0[0])), int(round(p0[1]))
-        draw.rectangle([rx - 33, ry - 33, rx + 33, ry + 33],
+        draw.rectangle([rx - 36, ry - 36, rx + 36, ry + 36],
                        fill=(255, 244, 180), outline=COL_ICC_RED_HL, width=3)
-        frame.alpha_composite(sprites[("p", 62)], dest=(rx - 31, ry - 31))
+        frame.alpha_composite(sprites[("p", 68)], dest=(rx - 34, ry - 34))
     elif T_ARC_START <= t < T_ARC_LAND:
         u = clamp01((t - T_ARC_START) / (T_ARC_LAND - T_ARC_START))
         n_segs_arc = 34
@@ -445,15 +427,15 @@ def render_frame_at_time(
             prev = pt
         hx, hy = quadratic_bezier(p0, p1, p2, u)
         ix, iy = int(round(hx)), int(round(hy))
-        draw.rectangle([ix - 38, iy - 38, ix + 38, iy + 38],
+        draw.rectangle([ix - 41, iy - 41, ix + 41, iy + 41],
                        fill=(255, 246, 195), outline=COL_ICC_RED_HL, width=3)
-        frame.alpha_composite(sprites[("p", 72)], dest=(ix - 36, iy - 36))
+        frame.alpha_composite(sprites[("p", 78)], dest=(ix - 39, iy - 39))
     elif T_ARC_LAND <= t < T_ARC_LAND + 0.40:
         lx, ly = int(round(b2_p_slot[0])), int(round(b2_p_slot[1]))
-        pad_f = int(26 + 18 * ((t - T_ARC_LAND) / 0.40))
+        pad_f = int(28 + 18 * ((t - T_ARC_LAND) / 0.40))
         draw.rectangle([lx - pad_f, ly - pad_f, lx + pad_f, ly + pad_f], outline=COL_ICC_RED_HL, width=3)
 
-    # 7. Bottom ICC Win32 Eval Bar & Jagged Graph
+    # Bottom ICC Win32 Eval Bar & Jagged Graph
     draw_icc_eval_panel(
         frame, draw, fonts, t, st["win_pct"], GRAPH_POINTS, st["active_pts"],
         spike_slot=7, spike_time=T_ARC_LAND, mate_time=T_MATE_END,
@@ -461,8 +443,8 @@ def render_frame_at_time(
         mate_label_fn=lambda tt: "+M1" if tt >= T_PROMO_END else ("+M2" if tt >= T_PF2_END else "+M3"),
     )
 
-    # 8. Top Headline (`knight under-promotion`)
-    draw.text((W // 2, 34), "knight under-promotion", font=fonts["headline"], fill=COL_TXT_BLACK, anchor="mm")
+    # Top Headline (`knight under-promotion`)
+    draw.text((W // 2, 40), "knight under-promotion", font=fonts["headline"], fill=COL_TXT_BLACK, anchor="mm")
 
     return frame
 
@@ -470,7 +452,7 @@ def render_frame_at_time(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out-gif", default=str(REPO_ROOT / "media/knight_underpromotion.gif"))
-    ap.add_argument("--out-mp4", default=str(REPO_ROOT / "media/knight_underpromotion_1080p60.mp4"))
+    ap.add_argument("--out-mp4", default=str(REPO_ROOT / "media/knight_underpromotion.mp4"))
     ap.add_argument("--out-frame0", default=str(REPO_ROOT / "media/knight_underpromotion_frame0.png"))
     ap.add_argument("--keyframes-dir", default="")
     args = ap.parse_args()
@@ -481,7 +463,7 @@ def main() -> int:
         os.makedirs(args.keyframes_dir, exist_ok=True)
 
     fonts = load_icc_fonts()
-    print("1/4 Building ICC BlitzIn vector pieces & static dual-board canvas...")
+    print("1/4 Building 1440x1440 (1:1 Square) ICC BlitzIn canvas...")
     sprites = build_icc_piece_sprites()
     static_base = build_static_icc_base(
         fonts,
@@ -491,7 +473,7 @@ def main() -> int:
         b2_our_color_label="Black",
         b1_opp_color_label="Black",
         b2_opp_color_label="White",
-        teammate_bridge_text="<--  OUR TEAM (PARTNERS):  B1 QUEEN SAC FEEDS B2 PAWN  -->",
+        teammate_bridge_text="PARTNERS:  B1 QUEEN SAC -> FEEDS B2 PAWN",
     )
 
     silent_mp4 = args.out_mp4 + ".silent.mp4"
@@ -507,14 +489,12 @@ def main() -> int:
 
     qa_times = {
         0: "00_frame0_setup.png",
-        int(2.05 * FPS): "01_queen_sac_Qxg7.png",
         int(3.25 * FPS): "02_pawn_transfer_arc.png",
-        int(4.65 * FPS): "03_pawn_drop_Pf2_cliff.png",
         int(6.50 * FPS): "04_knight_underpromo_f1N.png",
         int(9.20 * FPS): "05_smothered_mate_Ng2.png",
     }
 
-    print(f"2/4 Encoding {TOTAL_FRAMES} video frames (1080p60)...")
+    print(f"2/4 Encoding {TOTAL_FRAMES} square frames ({W}x{H} @ {FPS}fps)...")
     proc = subprocess.Popen(ffmpeg_mp4, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
 
@@ -537,13 +517,13 @@ def main() -> int:
     mux_chess_sfx_into_mp4(silent_mp4, args.out_mp4, DURATION_S, SFX_EVENTS)
     os.remove(silent_mp4)
 
-    print(f"4/4 Generating 2-pass palette-optimized looping GIF -> {args.out_gif} ...")
+    print(f"4/4 Generating 2-pass palette-optimized 1:1 looping GIF -> {args.out_gif} ...")
     with tempfile.TemporaryDirectory() as tmpd:
         pal_png = os.path.join(tmpd, "palette.png")
         subprocess.run(
             [
                 "ffmpeg", "-y", "-i", args.out_mp4,
-                "-vf", "fps=25,scale=1280:720:flags=lanczos,palettegen=max_colors=256:stats_mode=full",
+                "-vf", "fps=25,scale=960:960:flags=lanczos,palettegen=max_colors=256:stats_mode=full",
                 pal_png,
             ],
             check=True,
@@ -552,7 +532,7 @@ def main() -> int:
         subprocess.run(
             [
                 "ffmpeg", "-y", "-i", args.out_mp4, "-i", pal_png,
-                "-lavfi", "fps=25,scale=1280:720:flags=lanczos[x];[x][1:v]paletteuse=dither=sierra2_4a:diff_mode=rectangle",
+                "-lavfi", "fps=25,scale=960:960:flags=lanczos[x];[x][1:v]paletteuse=dither=sierra2_4a:diff_mode=rectangle",
                 "-loop", "0",
                 args.out_gif,
             ],
