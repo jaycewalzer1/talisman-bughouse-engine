@@ -4,7 +4,7 @@
 
 > **Final Paper Status (`2026-12-31`):** **COMPLETED — All 4 Stages Finished, Final 120s Benchmarks Locked & Weights Published on Hugging Face**  
 > **Self-Play Corpus Generated:** `2,500,000` games (`1.45M` Phase 1 + `1.05M` Phase 2) · **120s Match Games Scored:** `2,463` (`1,400 / 1,400` Stage 3 After, `0` errors) · **Human Master Reference Corpus:** `12,000` verified real-rules FICS games (`<1500` to `2300+` Elo).  
-> **Pretrained Weights (`.onnx` + `.pt`):** [`huggingface.co/jj-walzer/talisman-bughouse-v9`](https://huggingface.co/jj-walzer/talisman-bughouse-v9) · **Tracked Artifacts:** [`results/v9/`](results/v9/)
+> **Pretrained Weights (`.onnx` + `.pt`):** [`huggingface.co/jj-walzer/talisman-bughouse-v9`](https://huggingface.co/jj-walzer/talisman-bughouse-v9) · **Tracked Artifacts:** [`results/v9/`](results/v9/) · **Showcase Videos & Cited Replays:** [`media/`](media/README.md) ([`double_queen_sac`](media/double_queen_sac_1080p60.mp4) `p00095`, [`knight_underpromotion`](media/knight_underpromotion_1080p60.mp4) `p00077`) · **X Launch Post:** [`docs/x_post_final.md`](docs/x_post_final.md)
 
 ---
 
@@ -337,6 +337,7 @@ python3 tools/generate_paper_readme.py
 - [`third_party/wave2-hivemind/`](https://github.com/jaycewalzer1/hivemind/tree/talisman/wave2): Custom C++17 TensorRT/ORT MCTS engine (`RealJointTree`, `CollapseWaitNodes`, `SmartPruningPermille`, `UseWaitHead`, `--opponent-stock-v3`) and PyTorch multi-head trainer (`v9_arch.py`, `league.py`, `gate2.py`).
 - [`tools/bughouse_theory_lab.py`](tools/bughouse_theory_lab.py) & [`docs/theory/`](docs/theory/): Empirical BPGN rating-trend analyzer, causal neural counterfactual lab, and move-by-move game coach.
 - [`results/v9/`](results/v9/): Automatically committed per-stage JSON/Markdown experimental records.
+- [`media/`](media/README.md) & [`scripts/`](scripts/): Programmatic `1080p60` ICC BlitzIn showcase videos (`double_queen_sac_1080p60.mp4` from `after_p1/stock_equal_120s/part4/game_0095.jsonl`, `knight_underpromotion_1080p60.mp4` & `.gif` from `after_p2/stock_equal_120s/part4/game_0077.jsonl`), git-tracked raw `.jsonl` replays (`media/replays/`), and full move-by-move game citations ([`media/README.md`](media/README.md)).
 
 ## License
 

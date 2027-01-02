@@ -618,6 +618,7 @@ def render_paper_readme(bench: dict, p1: dict, p2: dict, theory: dict | None, up
         "- [`third_party/wave2-hivemind/`](https://github.com/jaycewalzer1/hivemind/tree/talisman/wave2): Custom C++17 TensorRT/ORT MCTS engine (`RealJointTree`, `CollapseWaitNodes`, `SmartPruningPermille`, `UseWaitHead`, `--opponent-stock-v3`) and PyTorch multi-head trainer (`v9_arch.py`, `league.py`, `gate2.py`).",
         "- [`tools/bughouse_theory_lab.py`](tools/bughouse_theory_lab.py) & [`docs/theory/`](docs/theory/): Empirical BPGN rating-trend analyzer, causal neural counterfactual lab, and move-by-move game coach.",
         "- [`results/v9/`](results/v9/): Automatically committed per-stage JSON/Markdown experimental records.",
+        "- [`media/`](media/README.md) & [`scripts/`](scripts/): Programmatic `1080p60` showcase videos (`double_queen_sac_1080p60.mp4`, `knight_underpromotion_1080p60.mp4` & `.gif`), tracked raw `.jsonl` replays (`media/replays/`), and full move-by-move game citations ([`media/README.md`](media/README.md)).",
         "",
         "## License",
         "",
